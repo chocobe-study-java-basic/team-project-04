@@ -30,3 +30,15 @@ export type PlaceDraftInput = {
   latitude: number;
   longitude: number;
 };
+
+export type AdminPlaceEditOptions = {
+  regions: { id: number; name: string; parentName: string | null }[];
+  activities: { id: number; name: string; categoryName: string | null }[];
+};
+
+export type PlaceDraftUpdateInput = {
+  basicInfo?: Pick<AdminPlaceDetail,
+    'regionId' | 'name' | 'nameAlias' | 'address' | 'description' | 'latitude' | 'longitude' | 'homepage'>;
+  activities?: Pick<AdminPlaceDetail['activities'][number], 'activityTypeId' | 'environmentType' | 'seasons'>[];
+  source?: { url: string; verifiedFields: string[]; verifiedOn: string };
+};

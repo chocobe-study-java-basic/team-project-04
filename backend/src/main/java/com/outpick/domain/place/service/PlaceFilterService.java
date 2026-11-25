@@ -1,5 +1,6 @@
 package com.outpick.domain.place.service;
 
+import com.outpick.domain.place.dto.AdminPlaceEditOptions;
 import com.outpick.domain.place.dto.PlaceFilterResponse;
 import com.outpick.domain.place.entity.ActivityCategory;
 import com.outpick.domain.place.entity.ActivityType;
@@ -22,6 +23,20 @@ public class PlaceFilterService {
             "아이스스케이팅", "해수욕장", "스노클링", "워터파크",
             "루지", "레일바이크", "중력 레이싱", "스키", "눈썰매");
     private final EntityManager em;
+
+    /** 장소 편집에 쓸 하위 지역과 개별 종목을 이름과 함께 조회합니다. */
+    public AdminPlaceEditOptions getEditOptions() {
+        var regions = em.createQuery("""
+                select new com.outpick.domain.place.dto.AdminPlaceEditOptions$RegionOption(r.id, r.name, p.name)
+                from Region r left join r.parent p where r.name is not null
+                order by coalesce(p.name, r.name), case when p.id is null then 0 else 1 end, r.name, r.id
+                """, AdminPlaceEditOptions.RegionOption.class).getResultList();
+        var activities = em.createQuery("""
+                select new com.outpick.domain.place.dto.AdminPlaceEditOptions$ActivityOption(a.id, a.name, c.name)
+                from ActivityType a join a.category c where a.name is not null order by c.name, a.name, a.id
+                """, AdminPlaceEditOptions.ActivityOption.class).getResultList();
+        return new AdminPlaceEditOptions(regions, activities);
+    }
 
     public PlaceFilterResponse getFilters() {
         var regions = em.createQuery("""

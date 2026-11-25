@@ -1,7 +1,12 @@
 import { queryOptions } from '@tanstack/react-query';
-import { getAdminPlaceDetail, getDraftPlaces } from '../api/adminApi';
+import { getAdminPlaceDetail, getAdminPlaceEditOptions, getDraftPlaces } from '../api/adminApi';
 
 export const adminDraftPlacesKey = ['admin', 'places', 'drafts'];
+
+export const adminPlaceEditOptionsQuery = queryOptions({
+  queryKey: ['admin', 'places', 'edit-options'],
+  queryFn: ({ signal }) => getAdminPlaceEditOptions(signal),
+});
 
 export function adminDraftPlacesQuery(filters: { page: number; query: string; status?: 'DRAFT' | 'PUBLISHED' | 'HIDDEN' }) {
   return queryOptions({

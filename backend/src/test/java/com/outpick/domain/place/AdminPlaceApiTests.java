@@ -51,6 +51,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -312,6 +313,22 @@ class AdminPlaceApiTests {
     }
 
     @Test
+    @DisplayName("운영자 수정 선택 목록에는 하위 지역과 세부 종목의 이름이 포함된다")
+    void adminReadsPlaceEditOptions() throws Exception {
+        var parent = regions.save(Region.builder().name("강원").build());
+        var district = regions.save(Region.builder().parent(parent).name("평창").build());
+        var type = activityType("스키");
+        var admin = login("admin@example.com", "12341234");
+
+        mvc.perform(get("/api/v1/admin/places/edit-options").session(admin.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.regions[?(@.id == %d)].name".formatted(district.getId())).value(contains("평창")))
+                .andExpect(jsonPath("$.regions[?(@.id == %d)].parentName".formatted(district.getId())).value(contains("강원")))
+                .andExpect(jsonPath("$.activities[?(@.id == %d)].name".formatted(type.getId())).value(contains("스키")))
+                .andExpect(jsonPath("$.activities[?(@.id == %d)].categoryName".formatted(type.getId())).value(contains("스키 분류")));
+    }
+
+    @Test
     @DisplayName("비로그인 사용자의 운영자 조회와 일반 회원의 운영자 조회·등록을 거절한다")
     void memberCannotUseAdminPlaces() throws Exception {
         var place = publishedPlace("운영자 조회 권한 테스트 장소");
@@ -319,6 +336,7 @@ class AdminPlaceApiTests {
         guest.andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/admin/places").param("status", "DRAFT")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/admin/places/{id}", place.getId())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/places/edit-options")).andExpect(status().isUnauthorized());
         AuthTestClient.create(mvc).signup("place-user@example.com", "password123", "회원");
         var member = login("place-user@example.com", "password123");
         mvc.perform(get("/api/v1/admin/dashboard").cookie(member.cookies()))
@@ -326,6 +344,8 @@ class AdminPlaceApiTests {
         mvc.perform(get("/api/v1/admin/places").param("status", "DRAFT").cookie(member.cookies()))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/places/{id}", place.getId()).cookie(member.cookies()))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/places/edit-options").cookie(member.cookies()))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/admin/places").cookie(member.cookies())
                         .header(member.header(), member.token()).contentType(MediaType.APPLICATION_JSON)

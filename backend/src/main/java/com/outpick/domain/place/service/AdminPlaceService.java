@@ -6,6 +6,7 @@ import com.outpick.domain.place.dto.AdminPlaceDetailResponse;
 import com.outpick.domain.place.dto.AdminPlaceCandidateResponse;
 import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
 import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
+import com.outpick.domain.place.dto.AdminPlaceEditOptions;
 import com.outpick.domain.place.dto.AdminPlaceNoticePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceNoticeRequest;
 import com.outpick.domain.place.dto.AdminPlaceNoticeResponse;
@@ -58,6 +59,7 @@ public class AdminPlaceService {
     private final PlaceDetailRepository details;
     private final JdbcTemplate jdbc;
     private final PlaceActivityRepository placeActivities;
+    private final PlaceFilterService filters;
 
     public Map<String, Long> summary(long memberId) {
         requireAdmin(memberId);
@@ -97,6 +99,11 @@ public class AdminPlaceService {
         var place = places.findById(placeId)
                 .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
         return adminDetail(place);
+    }
+
+    public AdminPlaceEditOptions editOptions(long memberId) {
+        requireAdmin(memberId);
+        return filters.getEditOptions();
     }
 
     @Transactional

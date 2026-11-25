@@ -128,3 +128,87 @@ it('스노클링 후보를 입수 미확인 검수 대기로 표시하고 공개
   expect(review.getByText('입수 미확인 · 검수 대기')).toBeTruthy();
   expect(review.getByText(/공개 추천에 표시되지 않습니다/)).toBeTruthy();
 });
+
+it('초안을 편집할 때 하위 지역과 종목을 선택하고 입력을 유지한 채 저장을 다시 시도할 수 있다', async () => {
+  const draft: AdminPlaceDetail = { ...capturedPlace, ...sharedDetail, regionId: 7, regionName: '평창군' };
+  let saved = draft;
+  let attempts = 0;
+  server.use(
+    regions,
+    http.get(`${api}/auth/csrf`, () => HttpResponse.json({ headerName: 'X-CSRF-TOKEN', token: 'edit-test-token' })),
+    http.get(placesUrl, () => HttpResponse.json({ items: [saved], page: 0, size: 20, totalElements: 1 })),
+    http.get(`${placesUrl}/9`, () => HttpResponse.json(saved)),
+    http.get(`${placesUrl}/edit-options`, () => HttpResponse.json({
+      regions: [
+        { id: 3, name: '강원특별자치도', parentName: null },
+        { id: 7, name: '평창군', parentName: '강원특별자치도' },
+        { id: 8, name: '정선군', parentName: '강원특별자치도' },
+      ],
+      activities: [{ id: 5, name: '스키', categoryName: '겨울 스포츠' }],
+    })),
+    http.patch(`${placesUrl}/9`, async ({ request }) => {
+      expect(request.headers.get('X-CSRF-TOKEN')).toBe('edit-test-token');
+      expect(await request.json()).toEqual({
+        basicInfo: {
+          regionId: 8, name: '눈마루 리조트', nameAlias: null, address: '변경한 주소',
+          description: sharedDetail.description, latitude: 37.5, longitude: 127.1, homepage: null,
+        },
+        activities: [{ activityTypeId: 5, environmentType: 'OUTDOOR', seasons: ['WINTER'] }],
+        source: { url: 'https://example.com/check', verifiedFields: ['address'], verifiedOn: '2020-01-02' },
+      });
+      attempts += 1;
+      if (attempts === 1) return HttpResponse.json({
+        detail: '입력을 확인해 주세요.',
+        fieldErrors: [{ field: 'basicInfo.address', message: '주소를 다시 확인해 주세요.' }],
+      }, { status: 400, headers: { 'Content-Type': 'application/problem+json' } });
+      saved = {
+        ...draft, regionId: 8, regionName: '정선군', address: '변경한 주소',
+        activities: [{ placeActivityId: 2, activityTypeId: 5, activityTypeName: '스키', environmentType: 'OUTDOOR', seasons: ['WINTER'] }],
+        sources: [{ sourceRecordId: 3, type: 'OFFICIAL', url: 'https://example.com/check', verifiedFields: 'address',
+          originUpdatedAt: null, verifiedAt: '2020-01-02T00:00:00' }],
+      };
+      return HttpResponse.json(saved);
+    })
+  );
+  const user = renderPlaces();
+  const review = within(screen.getByRole('region', { name: '검수 전 장소' }));
+  await user.click(await review.findByRole('button', { name: /눈마루 리조트/ }));
+  await user.click(await review.findByRole('button', { name: '수정' }));
+  const form = within(review.getByRole('form', { name: '장소 초안 수정' }));
+  const region = form.getByRole<HTMLSelectElement>('combobox', { name: '지역' });
+  await form.findByRole('option', { name: '강원특별자치도 평창군' });
+  expect(region.value).toBe('7');
+  await user.selectOptions(region, '8');
+  const address = form.getByRole<HTMLInputElement>('textbox', { name: '주소' });
+  expect(address.value).toBe('평창군');
+  await user.clear(address);
+  await user.type(address, '변경한 주소');
+  await user.selectOptions(await form.findByRole('combobox', { name: '추가할 종목' }), '5');
+  await user.click(form.getByRole('button', { name: '종목 추가' }));
+  const activity = within(form.getByRole('group', { name: '스키' }));
+  await user.selectOptions(activity.getByRole('combobox', { name: '실내외 구분' }), 'OUTDOOR');
+  const winter = activity.getByRole<HTMLInputElement>('checkbox', { name: '겨울' });
+  await user.click(winter);
+  const url = form.getByRole<HTMLInputElement>('textbox', { name: '출처 URL' });
+  await user.type(url, 'https://example.com/check');
+  await user.click(form.getByRole('button', { name: '수정 저장' }));
+  await form.findByText('출처를 기록하려면 확인 항목, URL과 확인일을 모두 입력해 주세요.');
+  expect(attempts).toBe(0);
+  await user.click(form.getByRole('checkbox', { name: '주소' }));
+  await user.type(form.getByLabelText('확인일'), '2020-01-02');
+  await user.click(form.getByRole('button', { name: '수정 저장' }));
+
+  await form.findByText('주소를 다시 확인해 주세요.');
+  expect(address.value).toBe('변경한 주소');
+  expect(url.value).toBe('https://example.com/check');
+  expect(winter.checked).toBe(true);
+  await user.click(form.getByRole('button', { name: '수정 저장' }));
+
+  await review.findByText('장소 초안을 수정했어요.');
+  expect(review.getByText('변경한 주소')).toBeTruthy();
+  expect(review.getByText('스키')).toBeTruthy();
+  expect(review.getByText('확인 항목 주소')).toBeTruthy();
+  expect(review.getByText('확인일 2020-01-02')).toBeTruthy();
+  await user.click(review.getByRole('button', { name: '목록으로' }));
+  await review.findByRole('button', { name: /변경한 주소/ });
+});

@@ -1,6 +1,8 @@
 import { apiClient } from '@/shared/lib/http/apiClient';
 import { csrfHeader } from '@/domains/member/api/memberApi';
-import type { AdminPlace, AdminPlaceDetail, AdminPlacePage, PlaceDraftInput } from '../types/adminPlace.type';
+import type {
+  AdminPlace, AdminPlaceDetail, AdminPlaceEditOptions, AdminPlacePage, PlaceDraftInput, PlaceDraftUpdateInput,
+} from '../types/adminPlace.type';
 
 export type AdminSummary = { pendingReports: number; draftPlaces: number; publishedPlaces: number };
 
@@ -63,4 +65,12 @@ export async function createAdminPrice(placeId: number, input: Record<string, un
 }
 export async function createAdminFact(placeId: number, input: Record<string, unknown>): Promise<void> {
   await apiClient.post(`/api/v1/admin/places/${placeId}/facts`, input, { headers: await csrfHeader() });
+}
+export async function getAdminPlaceEditOptions(signal?: AbortSignal): Promise<AdminPlaceEditOptions> {
+  return (await apiClient.get<AdminPlaceEditOptions>('/api/v1/admin/places/edit-options', { signal })).data;
+}
+
+export async function updatePlaceDraft(placeId: number, input: PlaceDraftUpdateInput): Promise<AdminPlaceDetail> {
+  return (await apiClient.patch<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/draft`, input,
+    { headers: await csrfHeader() })).data;
 }

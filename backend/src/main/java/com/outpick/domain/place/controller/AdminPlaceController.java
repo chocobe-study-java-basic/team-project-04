@@ -11,6 +11,7 @@ import com.outpick.domain.place.dto.AdminPriceDraftRequest;
 import com.outpick.domain.place.dto.AdminFactDraftRequest;
 import com.outpick.domain.place.service.AdminEvidenceService;
 import com.outpick.domain.place.dto.AdminPlaceVisibilityRequest;
+import com.outpick.domain.place.dto.AdminPlaceEditOptions;
 import com.outpick.domain.place.dto.AdminPlaceNoticePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceNoticeRequest;
 import com.outpick.domain.place.dto.AdminPlaceNoticeResponse;
@@ -81,6 +82,11 @@ public class AdminPlaceController {
     @GetMapping("/places/{placeId}")
     public AdminPlaceDetailResponse place(@PathVariable @Positive long placeId, Authentication authentication) {
         return service.place(memberId(authentication), placeId);
+    }
+
+    @GetMapping("/places/edit-options")
+    public AdminPlaceEditOptions editOptions(Authentication authentication) {
+        return service.editOptions(memberId(authentication));
     }
 
     @PostMapping("/places")

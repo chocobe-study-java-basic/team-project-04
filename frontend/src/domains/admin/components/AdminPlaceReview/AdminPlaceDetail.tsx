@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { environmentLabel, seasonLabel } from '@/domains/place/api/placeApi';
 import { adminPlaceDetailQuery } from '../../queries/adminPlacesQuery';
 import { placeSecondaryButton } from '../adminPlaceStyles';
 import AdminPlaceControls from './AdminPlaceControls';
 import AdminPlaceEvidence from './AdminPlaceEvidence';
+import AdminPlaceEditForm from './AdminPlaceEditForm';
+import { placeVerificationFields } from './placeVerificationFields';
 
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
@@ -12,10 +15,33 @@ function focusHeading(heading: HTMLHeadingElement | null) {
 export default function AdminPlaceDetail({ placeId }: { placeId: number }) {
   const detail = useQuery(adminPlaceDetailQuery(placeId));
   const place = detail.data;
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  if (editing && place?.status === 'DRAFT') {
+    return (
+      <div className="mt-4 border-t border-slate-200 pt-4">
+        <AdminPlaceEditForm place={place} onClose={() => setEditing(false)}
+          onSaved={() => {
+            setSaved(true);
+            setEditing(false);
+          }} />
+      </div>
+    );
+  }
 
   return (
     <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
-      <h3 ref={focusHeading} tabIndex={-1} className="text-base font-bold">장소 상세</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 ref={focusHeading} tabIndex={-1} className="text-base font-bold">장소 상세</h3>
+        {place?.status === 'DRAFT' && (
+          <button type="button" className={placeSecondaryButton} onClick={() => {
+            setSaved(false);
+            setEditing(true);
+          }}>수정</button>
+        )}
+      </div>
+      {saved && <p role="status" className="text-sm font-semibold text-emerald-700">장소 초안을 수정했어요.</p>}
       {detail.isPending && <p role="status" className="text-sm text-slate-600">장소 상세를 불러오고 있어요.</p>}
       {detail.isError && (
         <div className="flex flex-wrap items-center gap-2">
@@ -46,7 +72,7 @@ export default function AdminPlaceDetail({ placeId }: { placeId: number }) {
                 {place.activities.map(activity => (
                   <li key={activity.placeActivityId} className="rounded-lg border border-slate-200 p-3">
                     <p className="wrap-anywhere font-semibold">{activity.activityTypeName ?? '이름 없음'}</p>
-                    <p>{environmentLabel(activity.environmentType)}</p>
+                    <p>{activity.environmentType === 'MIXED' ? '실내·실외' : environmentLabel(activity.environmentType)}</p>
                     {activity.seasons.length > 0 && <p>{activity.seasons.map(seasonLabel).join(', ')}</p>}
                   </li>
                 ))}
@@ -60,6 +86,9 @@ export default function AdminPlaceDetail({ placeId }: { placeId: number }) {
                 {place.sources.map(source => (
                   <li key={source.sourceRecordId} className="rounded-lg border border-slate-200 p-3">
                     <p className="wrap-anywhere">{source.url ?? 'URL 없음'}</p>
+                    {source.verifiedFields && <p className="mt-1 wrap-anywhere text-slate-600">
+                      확인 항목 {source.verifiedFields.split(',').map(field => placeVerificationFields.get(field) ?? field).join(', ')}
+                    </p>}
                     <p className="mt-1 text-slate-600">확인일 {source.verifiedAt?.slice(0, 10) ?? '미확인'}</p>
                   </li>
                 ))}
