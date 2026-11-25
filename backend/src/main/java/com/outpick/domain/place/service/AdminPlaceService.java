@@ -34,6 +34,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -151,11 +152,7 @@ public class AdminPlaceService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPlaceDetailResponse updateDraft(long memberId, long placeId, AdminPlaceUpdateRequest request) {
         requireAdmin(memberId);
-        var place = places.findLockedById(placeId)
-                .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
-        if (place.getPublishStatus() != PlacePublishStatus.DRAFT) {
-            throw new BusinessException(PlaceErrorCode.PLACE_NOT_DRAFT.getErrorCode());
-        }
+        var place = lockDraft(placeId);
         var basicInfo = request.basicInfo();
         if (basicInfo != null) {
             var region = regions.findById(basicInfo.regionId()).orElseThrow(() ->
@@ -172,9 +169,55 @@ public class AdminPlaceService {
         return adminDetail(place);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AdminPlaceDetailResponse updateDraftSource(long memberId, long placeId, long sourceId,
+                                                       AdminPlaceUpdateRequest.Source input) {
+        requireAdmin(memberId);
+        var place = lockDraft(placeId);
+        var source = editableDraftSource(placeId, sourceId);
+        source.reviseVerification(input.url(), input.verifiedFieldsValue(), input.verifiedOn().atStartOfDay(), memberId);
+        return adminDetail(place);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AdminPlaceDetailResponse deleteDraftSource(long memberId, long placeId, long sourceId) {
+        requireAdmin(memberId);
+        var place = lockDraft(placeId);
+        sources.delete(editableDraftSource(placeId, sourceId));
+        return adminDetail(place);
+    }
+
+    private Place lockPlace(long placeId) {
+        return places.findLockedById(placeId)
+                .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
+    }
+
+    private Place lockDraft(long placeId) {
+        var place = lockPlace(placeId);
+        if (place.getPublishStatus() != PlacePublishStatus.DRAFT) {
+            throw new BusinessException(PlaceErrorCode.PLACE_NOT_DRAFT.getErrorCode());
+        }
+        return place;
+    }
+
+    /** 장소 잠금을 얻은 뒤 출처가 같은 장소에 속하는지, 공지가 이미 참조하는지 확인합니다. */
+    private SourceRecord editableDraftSource(long placeId, long sourceId) {
+        var source = sources.findByIdAndPlaceId(sourceId, placeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "출처를 찾을 수 없습니다."));
+        if (notices.existsBySourceRecordId(sourceId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "공지에 연결된 출처는 변경할 수 없습니다.");
+        }
+        if (!SourceRecord.isPlaceVerification(source.getType(), source.getVerifiedFields(), source.getVerifiedAt())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "장소 검수에서 등록한 출처만 변경할 수 있습니다.");
+        }
+        return source;
+    }
+
     private AdminPlaceDetailResponse adminDetail(Place place) {
         long placeId = place.getId();
-        return AdminPlaceDetailResponse.from(place, details.findAdminActivityResponses(placeId), details.findSources(placeId));
+        var placeSources = details.findSources(placeId);
+        return AdminPlaceDetailResponse.from(place, details.findAdminActivityResponses(placeId), placeSources,
+                placeSources.isEmpty() ? Set.of() : notices.findReferencedSourceIds(placeId));
     }
 
     private void replaceDraftActivities(Place place, List<AdminPlaceUpdateRequest.Activity> selected) {
@@ -220,9 +263,7 @@ public class AdminPlaceService {
         if (publish && publicationRequestId == null) {
             throw new BusinessException(PlaceErrorCode.PLACE_NOTICE_PUBLICATION_REQUEST_REQUIRED.getErrorCode());
         }
-        var search = publish ? places.findLockedById(placeId) : places.findById(placeId);
-        var place = search
-                .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
+        var place = lockPlace(placeId);
         var requestId = publish ? publicationRequestId.toString() : null;
         if (publish) {
             var existing = notices.findByPlaceIdAndPublicationRequestId(placeId, requestId);
@@ -242,10 +283,12 @@ public class AdminPlaceService {
         return AdminPlaceNoticeResponse.from(notice);
     }
 
-    @Transactional
+    /** 출처 정정과 공지의 출처 연결이 동시에 진행되지 않도록 먼저 장소를 잠급니다. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPlaceNoticeResponse updateNotice(long memberId, long placeId, long noticeId,
                                                 AdminPlaceNoticeRequest request, boolean publish) {
         requireAdmin(memberId);
+        lockPlace(placeId);
         var notice = findNoticeForWrite(placeId, noticeId);
         if (publish && notice.getPublishStatus() != PlacePublishStatus.DRAFT) {
             if (notice.getPublishStatus() == PlacePublishStatus.PUBLISHED) {
@@ -267,6 +310,7 @@ public class AdminPlaceService {
     @Transactional
     public AdminPlaceNoticeResponse changeNoticeVisibility(long memberId, long placeId, long noticeId, boolean visible) {
         requireAdmin(memberId);
+        lockPlace(placeId);
         var notice = findNoticeForWrite(placeId, noticeId);
         if (visible) {
             publishNotice(notice);

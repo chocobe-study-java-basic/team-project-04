@@ -33,6 +33,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -145,6 +146,20 @@ public class AdminPlaceController {
     public void reviewFact(@PathVariable @Positive long placeId, @PathVariable @Positive long factId,
             @Valid @RequestBody AdminEvidenceReviewRequest request, Authentication authentication) {
         evidence.reviewFact(memberId(authentication), placeId, factId, request.status());
+    }
+
+    @PatchMapping("/places/{placeId}/sources/{sourceId}")
+    public AdminPlaceDetailResponse updateDraftSource(
+            @PathVariable @Positive long placeId, @PathVariable @Positive long sourceId,
+            @Valid @RequestBody AdminPlaceUpdateRequest.Source request, Authentication authentication) {
+        return service.updateDraftSource(memberId(authentication), placeId, sourceId, request);
+    }
+
+    @DeleteMapping("/places/{placeId}/sources/{sourceId}")
+    public AdminPlaceDetailResponse deleteDraftSource(
+            @PathVariable @Positive long placeId, @PathVariable @Positive long sourceId,
+            Authentication authentication) {
+        return service.deleteDraftSource(memberId(authentication), placeId, sourceId);
     }
 
     @GetMapping("/places/{placeId}/notices")

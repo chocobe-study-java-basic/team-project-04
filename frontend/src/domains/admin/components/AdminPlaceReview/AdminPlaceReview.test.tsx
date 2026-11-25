@@ -2,7 +2,7 @@
 
 import '../../../../../tests/setup-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { ReadonlyURLSearchParams, useSearchParams } from 'next/navigation';
@@ -74,7 +74,7 @@ it('전체 목록을 상태별로 좁히고 상세에서 돌아오면 검색어�
     ...capturedPlace,
     ...sharedDetail,
     activities: [{ placeActivityId: 1, activityTypeId: 5, activityTypeName: '스키', environmentType: 'OUTDOOR', seasons: ['WINTER'] }],
-    sources: [{ sourceRecordId: 3, type: 'TOUR_API', url: 'https://example.com/imported', verifiedFields: null, originUpdatedAt: null, verifiedAt: null }],
+    sources: [{ sourceRecordId: 3, type: 'TOUR_API', url: 'https://example.com/imported', verifiedFields: null, originUpdatedAt: null, verifiedAt: null, management: 'NOT_PLACE_VERIFICATION' }],
   };
   let detailRequests = 0;
   server.use(
@@ -249,7 +249,7 @@ it('초안을 편집할 때 하위 지역과 종목을 선택하고 입력을 �
         ...draft, regionId: 8, regionName: '정선군', address: '변경한 주소',
         activities: [{ placeActivityId: 2, activityTypeId: 5, activityTypeName: '스키', environmentType: 'OUTDOOR', seasons: ['WINTER'] }],
         sources: [{ sourceRecordId: 3, type: 'OFFICIAL', url: 'https://example.com/check', verifiedFields: 'address',
-          originUpdatedAt: null, verifiedAt: '2020-01-02T00:00:00' }],
+          originUpdatedAt: null, verifiedAt: '2020-01-02T00:00:00', management: 'EDITABLE' }],
       };
       return HttpResponse.json(saved);
     })
@@ -333,4 +333,59 @@ it('출처 추가를 취소한 뒤 종목 변경만 저장한다', async () => {
   await screen.findByText('스키');
   expect(push).toHaveBeenLastCalledWith('/admin/places/detail/?id=9&status=DRAFT&page=2');
   expect(screen.getByText('등록된 출처가 없어요.')).toBeTruthy();
+});
+
+it('저장된 검수 출처의 값을 정정하고 삭제하며 공지 출처는 조회만 한다', async () => {
+  const editable = {
+    sourceRecordId: 3, type: 'OFFICIAL', url: 'https://example.com/typo', verifiedFields: 'address',
+    originUpdatedAt: null, verifiedAt: '2020-01-02T00:00:00', management: 'EDITABLE',
+  };
+  const linked = {
+    ...editable, sourceRecordId: 4, url: 'https://example.com/notice', management: 'NOTICE_LINKED',
+  };
+  let stored = [editable, linked];
+  let deletions = 0;
+  const detail = () => HttpResponse.json({ ...capturedPlace, ...sharedDetail, sources: stored });
+  server.use(
+    http.get(`${api}/auth/csrf`, () => HttpResponse.json({ headerName: 'X-CSRF-TOKEN', token: 'source-test-token' })),
+    http.get(`${placesUrl}/9`, detail),
+    http.get(`${placesUrl}/edit-options`, () => HttpResponse.json({ regions: [], activities: [] })),
+    http.patch(`${placesUrl}/9/sources/3`, async ({ request }) => {
+      expect(await request.json()).toEqual({
+        url: 'https://example.com/corrected', verifiedFields: ['address'], verifiedOn: '2020-01-02',
+      });
+      stored = [{ ...editable, url: 'https://example.com/corrected' }, linked];
+      return detail();
+    }),
+    http.delete(`${placesUrl}/9/sources/3`, ({ request }) => {
+      expect(request.headers.get('X-CSRF-TOKEN')).toBe('source-test-token');
+      deletions += 1;
+      stored = [linked];
+      return detail();
+    })
+  );
+  const { user } = renderPlaces('/admin/places/edit/?id=9');
+  const section = within(await screen.findByRole('region', { name: '저장된 확인 출처' }));
+  expect(section.getByText('공지에 연결된 출처는 변경할 수 없어요.')).toBeTruthy();
+  await user.click(section.getByRole('button', { name: '출처 수정' }));
+  const form = within(section.getByRole('form', { name: '저장된 확인 출처 수정' }));
+  const url = form.getByRole<HTMLInputElement>('textbox', { name: /출처 URL/ });
+  expect(url.value).toBe(editable.url);
+  expect(form.getByLabelText<HTMLInputElement>(/확인일/).value).toBe('2020-01-02');
+  expect(form.getByRole<HTMLInputElement>('checkbox', { name: '주소' }).checked).toBe(true);
+  await user.clear(url);
+  await user.type(url, 'https://example.com/corrected');
+  await user.click(form.getByRole('button', { name: '출처 수정 저장' }));
+  await section.findByText('https://example.com/corrected');
+
+  await user.click(section.getByRole('button', { name: '출처 삭제' }));
+  await user.click(section.getByRole('button', { name: '취소' }));
+  expect(deletions).toBe(0);
+  await user.click(section.getByRole('button', { name: '출처 삭제' }));
+  await user.click(section.getByRole('button', { name: '출처 삭제 확인' }));
+  await waitFor(() => expect(section.queryByText('https://example.com/corrected')).toBeNull());
+  await user.click(screen.getByRole('button', { name: '취소' }));
+  await screen.findByText('https://example.com/notice');
+  expect(deletions).toBe(1);
+  expect(screen.queryByText('https://example.com/corrected')).toBeNull();
 });

@@ -17,8 +17,9 @@ export type AdminPlaceFilters = {
   page: number;
 };
 
-type AdminPlaceSource = Omit<PlaceDetailData['sources'][number], 'verifiedAt'> & {
+export type AdminPlaceSource = Omit<PlaceDetailData['sources'][number], 'verifiedAt'> & {
   verifiedAt: string | null;
+  management: 'EDITABLE' | 'NOTICE_LINKED' | 'NOT_PLACE_VERIFICATION';
 };
 
 export type AdminPlaceDetail = AdminPlace &
@@ -46,5 +47,7 @@ export type PlaceDraftUpdateInput = {
   basicInfo?: Pick<AdminPlaceDetail,
     'regionId' | 'name' | 'nameAlias' | 'address' | 'description' | 'latitude' | 'longitude' | 'homepage'>;
   activities?: Pick<AdminPlaceDetail['activities'][number], 'activityTypeId' | 'environmentType' | 'seasons'>[];
-  source?: { url: string; verifiedFields: string[]; verifiedOn: string };
+  source?: PlaceVerificationInput;
 };
+
+export type PlaceVerificationInput = { url: string; verifiedFields: string[]; verifiedOn: string };

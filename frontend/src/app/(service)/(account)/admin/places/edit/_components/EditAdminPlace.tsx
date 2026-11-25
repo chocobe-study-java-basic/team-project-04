@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import AdminPlaceEditForm from '@/domains/admin/components/AdminPlaceReview/AdminPlaceEditForm';
+import AdminPlaceSources from '@/domains/admin/components/AdminPlaceReview/AdminPlaceSources';
 import { placePanel, placeSecondaryButton } from '@/domains/admin/components/adminPlaceStyles';
 import { adminPlaceHref, readAdminPlaceFilters, readPositiveInteger } from '@/domains/admin/navigation/adminPlaceRoutes';
 import { adminPlaceDetailQuery } from '@/domains/admin/queries/adminPlacesQuery';
@@ -15,8 +16,11 @@ function EditDraft({ placeId, detailHref }: { placeId: number; detailHref: strin
   const place = detail.data;
   if (place?.status === 'DRAFT') {
     return (
-      <AdminPlaceEditForm place={place} onClose={() => router.replace(detailHref)}
-        onSaved={() => router.replace(detailHref)} />
+      <div className="space-y-6">
+        <AdminPlaceEditForm place={place} onClose={() => router.replace(detailHref)}
+          onSaved={() => router.replace(detailHref)} />
+        <AdminPlaceSources placeId={placeId} sources={place.sources} />
+      </div>
     );
   }
   const notFound = detail.error instanceof ApiError && detail.error.details.kind === 'http'

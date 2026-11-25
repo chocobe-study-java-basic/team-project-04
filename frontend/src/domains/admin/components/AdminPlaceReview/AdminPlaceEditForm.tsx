@@ -8,7 +8,8 @@ import { adminPlaceDetailQuery, adminPlaceEditOptionsQuery, adminPlacesKey } fro
 import type { AdminPlaceDetail, PlaceDraftUpdateInput } from '../../types/adminPlace.type';
 import { placeField, placeFieldLabel, placeSecondaryButton } from '../adminPlaceStyles';
 import AdminPlaceBasicFields from './AdminPlaceBasicFields';
-import { placeVerificationFields } from './placeVerificationFields';
+import PlaceVerificationFields from './PlaceVerificationFieldsForm';
+import { readPlaceVerification } from './placeVerificationFields';
 
 const environments = { ...environmentCodes, '실내·실외': 'MIXED' };
 type EditableActivity = Omit<AdminPlaceDetail['activities'][number], 'placeActivityId'>;
@@ -38,6 +39,7 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
   const [addingSource, setAddingSource] = useState(false);
   const sourceFieldsId = useId();
   const save = useMutation({
+    scope: { id: `admin-place:${place.id}` },
     mutationFn: (input: PlaceDraftUpdateInput) => updatePlaceDraft(place.id, input),
     onSuccess: async updated => {
       const { queryKey } = adminPlaceDetailQuery(place.id);
@@ -88,10 +90,6 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
       homepage: field('homepage'),
     };
     const updatedActivities = activityValues(activities);
-    const url = field('sourceUrl');
-    const verifiedOn = field('verifiedOn');
-    const checked = form.getAll('verifiedFields');
-    const verifiedFields = [...placeVerificationFields.keys()].filter(key => checked.includes(key));
     const input: PlaceDraftUpdateInput = {};
     const originalFields = new Map(Object.entries(place));
     if (Object.entries(basicInfo).some(([key, value]) => {
@@ -104,19 +102,12 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
       input.activities = updatedActivities;
     }
     if (addingSource) {
-      if (!url || !verifiedOn || verifiedFields.length === 0) {
-        setMessage('출처를 기록하려면 확인 항목, URL과 확인일을 모두 입력해 주세요.');
+      const source = readPlaceVerification(form);
+      if (typeof source === 'string') {
+        setMessage(source);
         return;
       }
-      if (!/^https?:\/\//i.test(url)) {
-        setMessage('출처 URL은 http:// 또는 https://로 시작해야 해요.');
-        return;
-      }
-      if (verifiedFields.join(',').length > 50) {
-        setMessage('한 출처에 저장할 수 있는 확인 항목 수를 초과했어요. 일부 항목을 해제해 주세요.');
-        return;
-      }
-      input.source = { url, verifiedOn, verifiedFields };
+      input.source = source;
     }
     if (!input.basicInfo && !input.activities && !input.source) {
       setMessage('수정할 정보나 확인한 출처를 입력해 주세요.');
@@ -191,28 +182,7 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
             {addingSource ? '출처 추가 취소' : '확인 출처 추가'}
           </button>
           <div id={sourceFieldsId} hidden={!addingSource}>
-            {addingSource && (
-              <div className="space-y-3">
-                <fieldset className="min-w-0">
-                  <legend className="mb-1 text-sm text-slate-700">확인 항목 (필수, 하나 이상)</legend>
-                  <div className="flex flex-wrap gap-x-3 gap-y-2">
-                    {[...placeVerificationFields].map(([key, label]) => (
-                      <label key={key} className="inline-flex items-center gap-1.5 text-sm">
-                        <input type="checkbox" name="verifiedFields" value={key} />{label}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-                <label className={placeFieldLabel}>
-                  출처 URL (필수)
-                  <input className={placeField} name="sourceUrl" type="url" maxLength={100} required />
-                </label>
-                <label className={placeFieldLabel}>
-                  확인일 (필수)
-                  <input className={placeField} name="verifiedOn" type="date" min="1000-01-01" max="9999-12-31" required />
-                </label>
-              </div>
-            )}
+            {addingSource && <PlaceVerificationFields />}
           </div>
         </fieldset>
       </fieldset>

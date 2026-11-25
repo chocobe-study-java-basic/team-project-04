@@ -1,7 +1,7 @@
 import { apiClient } from '@/shared/lib/http/apiClient';
 import { csrfHeader } from '@/domains/member/api/memberApi';
 import type {
-  AdminPlace, AdminPlaceDetail, AdminPlaceEditOptions, AdminPlaceFilters, AdminPlacePage, PlaceDraftInput, PlaceDraftUpdateInput,
+  AdminPlace, AdminPlaceDetail, AdminPlaceEditOptions, AdminPlaceFilters, AdminPlacePage, PlaceDraftInput, PlaceDraftUpdateInput, PlaceVerificationInput,
 } from '../types/adminPlace.type';
 
 export type AdminSummary = { pendingReports: number; draftPlaces: number; publishedPlaces: number };
@@ -72,5 +72,15 @@ export async function getAdminPlaceEditOptions(signal?: AbortSignal): Promise<Ad
 
 export async function updatePlaceDraft(placeId: number, input: PlaceDraftUpdateInput): Promise<AdminPlaceDetail> {
   return (await apiClient.patch<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/draft`, input,
+    { headers: await csrfHeader() })).data;
+}
+
+export async function updatePlaceVerificationSource(placeId: number, sourceId: number, input: PlaceVerificationInput) {
+  return (await apiClient.patch<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/sources/${sourceId}`, input,
+    { headers: await csrfHeader() })).data;
+}
+
+export async function deletePlaceVerificationSource(placeId: number, sourceId: number) {
+  return (await apiClient.delete<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/sources/${sourceId}`,
     { headers: await csrfHeader() })).data;
 }

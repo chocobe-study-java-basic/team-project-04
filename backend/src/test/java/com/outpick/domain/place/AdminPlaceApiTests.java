@@ -52,6 +52,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -447,6 +448,60 @@ class AdminPlaceApiTests {
                 """)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.activities").isEmpty())
                 .andExpect(jsonPath("$.sources.length()").value(2));
+    }
+
+    @Test
+    @DisplayName("운영자는 초안 검수 출처의 값을 정정하고 삭제할 수 있으며 공지와 수집 출처는 보호한다")
+    void managesOnlyUnlinkedDraftVerificationSources() throws Exception {
+        var region = regions.save(Region.builder().name("출처 정정 지역").build());
+        var place = places.save(Place.builder().region(region).name("출처 정정 장소").build());
+        var other = places.save(Place.builder().region(region).name("다른 장소").build());
+        var published = places.save(Place.builder().region(region).name("공개 장소")
+                .publishStatus(PlacePublishStatus.PUBLISHED).build());
+        var editable = sourceFor(place);
+        var linked = sourceFor(place);
+        var imported = sources.saveAndFlush(SourceRecord.builder().place(place).type("TOUR_API")
+                .url("https://example.com/imported").build());
+        var publishedSource = sourceFor(published);
+        saveNotice(place, linked, "참조 중인 공지", PlacePublishStatus.DRAFT);
+        var admin = login("admin@example.com", "12341234");
+        var path = "/api/v1/admin/places/{placeId}/sources/{sourceId}";
+        var corrected = """
+                {"url":"https://example.com/corrected","verifiedFields":["homepage"],"verifiedOn":"2026-11-25"}
+                """;
+
+        mvc.perform(patch(path, place.getId(), editable.getId()).session(admin.session())
+                        .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON).content(corrected))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sources[0].sourceRecordId").value(editable.getId()))
+                .andExpect(jsonPath("$.sources[0].url").value("https://example.com/corrected"))
+                .andExpect(jsonPath("$.sources[0].verifiedFields").value("homepage"))
+                .andExpect(jsonPath("$.sources[0].verifiedAt").value("2026-11-25T00:00:00"))
+                .andExpect(jsonPath("$.sources[0].management").value("EDITABLE"))
+                .andExpect(jsonPath("$.sources[1].management").value("NOTICE_LINKED"))
+                .andExpect(jsonPath("$.sources[2].management").value("NOT_PLACE_VERIFICATION"));
+        mvc.perform(patch(path, place.getId(), linked.getId()).session(admin.session())
+                        .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON).content(corrected))
+                .andExpect(status().isConflict());
+        for (var protectedSource : List.of(linked, imported)) {
+            mvc.perform(delete(path, place.getId(), protectedSource.getId()).session(admin.session())
+                            .header(admin.header(), admin.token()))
+                    .andExpect(status().isConflict());
+        }
+        mvc.perform(delete(path, other.getId(), editable.getId()).session(admin.session())
+                        .header(admin.header(), admin.token()))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete(path, published.getId(), publishedSource.getId()).session(admin.session())
+                        .header(admin.header(), admin.token()))
+                .andExpect(status().isConflict());
+        mvc.perform(delete(path, place.getId(), editable.getId()).session(admin.session())
+                        .header(admin.header(), admin.token()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sources.length()").value(2));
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(sources.findById(editable.getId())).isEmpty();
+        assertThat(sources.findById(linked.getId())).isPresent();
+        assertThat(sources.findById(imported.getId())).isPresent();
     }
 
     @Test
