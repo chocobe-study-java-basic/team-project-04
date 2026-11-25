@@ -90,4 +90,12 @@ describe('공통 사이드바', () => {
     expect(menu.getAllByRole('link').map(link => link.textContent)).toEqual(['운영 현황', '장소 관리', '운영 정보 검수', '공지 관리', '오류 제보', '후기 신고']);
     expect(screen.getAllByRole('link', { current: 'page' })).toEqual([screen.getByRole('link', { name: label })]);
   });
+
+  it('장소 상세에서 장소 관리 메뉴를 강조한다', () => {
+    vi.mocked(usePathname).mockReturnValue('/admin/places/detail/');
+
+    render(<AccountSidebar role="ADMIN" />);
+
+    expect(screen.getByRole('link', { name: '장소 관리', current: 'location' })).toBeTruthy();
+  });
 });
