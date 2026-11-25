@@ -1,7 +1,7 @@
 import { apiClient } from '@/shared/lib/http/apiClient';
 import { csrfHeader } from '@/domains/member/api/memberApi';
 import type {
-  AdminPlace, AdminPlaceDetail, AdminPlaceEditOptions, AdminPlacePage, PlaceDraftInput, PlaceDraftUpdateInput,
+  AdminPlace, AdminPlaceDetail, AdminPlaceEditOptions, AdminPlaceFilters, AdminPlacePage, PlaceDraftInput, PlaceDraftUpdateInput,
 } from '../types/adminPlace.type';
 
 export type AdminSummary = { pendingReports: number; draftPlaces: number; publishedPlaces: number };
@@ -10,8 +10,8 @@ export async function getAdminSummary(signal?: AbortSignal): Promise<AdminSummar
   return (await apiClient.get<AdminSummary>('/api/v1/admin/dashboard', { signal })).data;
 }
 
-export async function getDraftPlaces(filters: { page: number; query: string; status?: 'DRAFT' | 'PUBLISHED' | 'HIDDEN' }, signal?: AbortSignal): Promise<AdminPlacePage> {
-  const params = { status: filters.status ?? 'DRAFT', page: filters.page, query: filters.query || undefined };
+export async function getAdminPlaces(filters: AdminPlaceFilters, signal?: AbortSignal): Promise<AdminPlacePage> {
+  const params = { status: filters.status ?? undefined, page: filters.page, query: filters.query || undefined };
   return (await apiClient.get<AdminPlacePage>('/api/v1/admin/places', { params, signal })).data;
 }
 

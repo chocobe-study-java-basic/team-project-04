@@ -5,16 +5,27 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { beforeEach, expect, it } from 'vitest';
+import { ReadonlyURLSearchParams, useSearchParams } from 'next/navigation';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { getQueryClient } from '@/shared/lib/query/queryClient';
 import { server } from '../../../../../tests/mocks/server';
 import type { AdminPlace, AdminPlaceDetail } from '../../types/adminPlace.type';
-import AdminPlaces from '../AdminPlaces';
+import AdminPlaceListPage from '@/app/(service)/(account)/admin/places/page';
+import AdminPlaceDetailPage from '@/app/(service)/(account)/admin/places/detail/page';
+
+const { push } = vi.hoisted(() => ({ push: vi.fn<(href: string) => void>() }));
+vi.mock('next/navigation', async importOriginal => ({
+  ...await importOriginal<typeof import('next/navigation')>(),
+  useSearchParams: vi.fn(),
+  useRouter: () => ({ push }),
+}));
 
 const api = 'https://api.outpick.test/api/v1';
 const placesUrl = `${api}/admin/places`;
 const capturedPlace: AdminPlace = { id: 9, name: '눈마루 리조트', address: '평창군', status: 'DRAFT' };
 const manualPlace: AdminPlace = { id: 10, name: '수동 등록 장소', address: '테스트 주소', status: 'DRAFT' };
+const publishedPlace: AdminPlace = { id: 11, name: '눈마루 공개 장소', address: '평창군', status: 'PUBLISHED' };
+const hiddenPlace: AdminPlace = { id: 12, name: '눈마루 비공개 장소', address: '평창군', status: 'HIDDEN' };
 const sharedDetail = {
   regionId: 3, regionName: '강원특별자치도', nameAlias: null, latitude: 37.5, longitude: 127.1,
   description: '운영자 확인용 소개', homepage: null, activities: [], sources: [],
@@ -28,13 +39,31 @@ beforeEach(() => server.use(
   http.get(`${api}/admin/places/:placeId/evidence`, () => HttpResponse.json({ prices: [], facts: [] }))
 ));
 
-function renderPlaces() {
+function renderPlaces(initialHref = '/admin/places/') {
   const user = userEvent.setup();
-  render(<QueryClientProvider client={getQueryClient()}><AdminPlaces /></QueryClientProvider>);
-  return user;
+  const client = getQueryClient();
+  function page(href: string) {
+    const url = new URL(href, 'https://outpick.test');
+    vi.mocked(useSearchParams).mockReturnValue(new ReadonlyURLSearchParams(url.searchParams));
+    return (
+      <QueryClientProvider client={client}>
+        {url.pathname.replace(/\/$/, '').endsWith('/detail') ? <AdminPlaceDetailPage /> : <AdminPlaceListPage />}
+      </QueryClientProvider>
+    );
+  }
+  const { rerender } = render(page(initialHref));
+  const visit = (href: string) => rerender(page(href));
+  push.mockReset();
+  push.mockImplementation(visit);
+  function follow(link: HTMLElement) {
+    const href = link.getAttribute('href');
+    if (href === null) throw new Error('이동할 링크 주소가 없어요.');
+    visit(href);
+  }
+  return { user, follow, visit };
 }
 
-it('검수 전 목록에서 페이지를 이동하고 장소를 열어 등록된 종목과 미확인 출처를 확인한다', async () => {
+it('전체 목록을 상태별로 좁히고 상세에서 돌아오면 검색어·상태·페이지가 복원된다', async () => {
   const capturedDetail: AdminPlaceDetail = {
     ...capturedPlace,
     ...sharedDetail,
@@ -46,37 +75,71 @@ it('검수 전 목록에서 페이지를 이동하고 장소를 열어 등록된
     regions,
     http.get(placesUrl, ({ request }) => {
       const params = new URL(request.url).searchParams;
-      expect(params.get('status')).toBe('DRAFT');
       const page = Number(params.get('page'));
       const query = params.get('query');
-      const items = query ? (query === '눈마루' ? [capturedPlace] : []) : [page === 0 ? manualPlace : capturedPlace];
-      return HttpResponse.json({ items, page, size: 20, totalElements: query ? items.length : 21 });
+      const status = params.get('status');
+      const size = status === 'DRAFT' ? 1 : 20;
+      const matching = [manualPlace, capturedPlace, publishedPlace, hiddenPlace].filter(place => {
+        const alias = place.status === 'DRAFT' ? '검수 별칭' : '';
+        return (!status || place.status === status) && (!query || place.name?.includes(query) || alias.includes(query));
+      });
+      return HttpResponse.json({ items: matching.slice(page * size, (page + 1) * size), page, size, totalElements: matching.length });
     }),
     http.get(`${placesUrl}/9`, () => ++detailRequests === 1
       ? new HttpResponse(null, { status: 500 })
       : HttpResponse.json(capturedDetail))
   );
-  const user = renderPlaces();
-  const review = within(screen.getByRole('region', { name: '검수 전 장소' }));
+  const { user, follow } = renderPlaces();
+  await screen.findByRole('link', { name: '눈마루 비공개 장소 상세 보기' });
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '상태' }).value).toBe('');
+  await user.selectOptions(screen.getByRole('combobox', { name: '상태' }), 'PUBLISHED');
+  await screen.findByRole('link', { name: '눈마루 공개 장소 상세 보기' });
+  expect(screen.queryByRole('link', { name: '눈마루 리조트 상세 보기' })).toBeNull();
 
-  await review.findByRole('button', { name: /수동 등록 장소/ });
-  await user.click(review.getByRole('button', { name: '다음' }));
-  await user.click(await review.findByRole('button', { name: /눈마루 리조트/ }));
-  expect(document.activeElement).toBe(review.getByRole('heading', { name: '장소 상세' }));
-  await review.findByRole('alert');
-  await user.click(review.getByRole('button', { name: '다시 시도' }));
-  await review.findByText('눈마루 리조트');
-  expect(review.getByText('스키')).toBeTruthy();
-  expect(review.getByText('겨울')).toBeTruthy();
-  expect(review.getByText('https://example.com/imported')).toBeTruthy();
-  expect(review.getByText('확인일 미확인')).toBeTruthy();
-  await user.click(review.getByRole('button', { name: '목록으로' }));
-  expect(review.getByText('2페이지')).toBeTruthy();
+  await user.selectOptions(screen.getByRole('combobox', { name: '상태' }), 'DRAFT');
+  await user.type(screen.getByRole('searchbox'), '검수 별칭');
+  await user.click(screen.getByRole('button', { name: '검색' }));
+  await screen.findByRole('link', { name: '다음' });
+  follow(screen.getByRole('link', { name: '다음' }));
+  await screen.findByText('2페이지');
+  follow(screen.getByRole('link', { name: '눈마루 리조트 상세 보기' }));
+  await screen.findByRole('alert');
+  await user.click(screen.getByRole('button', { name: '다시 시도' }));
+  await screen.findByText('눈마루 리조트');
+  expect(screen.getByText('스키')).toBeTruthy();
+  expect(screen.getByText('겨울')).toBeTruthy();
+  expect(screen.getByText('https://example.com/imported')).toBeTruthy();
+  expect(screen.getByText('확인일 미확인')).toBeTruthy();
+  follow(screen.getByRole('link', { name: '목록으로' }));
+  await screen.findByText('2페이지');
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '상태' }).value).toBe('DRAFT');
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('검수 별칭');
+  await user.selectOptions(screen.getByRole('combobox', { name: '상태' }), 'HIDDEN');
+  await screen.findByText('조건에 맞는 장소가 없어요.');
+  expect(push).toHaveBeenLastCalledWith('/admin/places/?query=%EA%B2%80%EC%88%98+%EB%B3%84%EC%B9%AD&status=HIDDEN');
+  await user.clear(screen.getByRole('searchbox'));
+  await user.click(screen.getByRole('button', { name: '검색' }));
+  await screen.findByRole('link', { name: '눈마루 비공개 장소 상세 보기' });
+  expect(screen.queryByText('2페이지')).toBeNull();
+});
 
-  await user.type(review.getByRole('searchbox'), '눈마루');
-  await user.click(review.getByRole('button', { name: '검색' }));
-  await review.findByRole('button', { name: /눈마루 리조트/ });
-  expect(review.queryByRole('navigation')).toBeNull();
+it('상세 주소에서 비공개 장소를 읽고 잘못된 ID나 없는 장소에서 목록으로 돌아갈 수 있다', async () => {
+  server.use(
+    http.get(`${placesUrl}/12`, () => HttpResponse.json({ ...hiddenPlace, ...sharedDetail })),
+    http.get(`${placesUrl}/999`, () => new HttpResponse(null, { status: 404 }))
+  );
+  const { visit } = renderPlaces('/admin/places/detail/?id=12');
+  await screen.findByText('눈마루 비공개 장소');
+  expect(screen.getByText('비공개')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '수정' })).toBeNull();
+
+  visit('/admin/places/detail/?id=999&status=HIDDEN');
+  expect((await screen.findByRole('alert')).textContent).toBe('존재하지 않는 장소예요.');
+  expect(screen.getByRole('link', { name: '목록으로' }).getAttribute('href')).toMatch(/^\/admin\/places\/?\?status=HIDDEN$/);
+
+  visit('/admin/places/detail/?id=0');
+  expect(screen.getByRole('alert').textContent).toBe('장소 주소를 확인해 주세요.');
+  expect(screen.getByRole('link', { name: '목록으로' }).getAttribute('href')).toMatch(/^\/admin\/places\/?$/);
 });
 
 it('장소 초안을 저장하면 목록을 갱신하고 종목과 출처가 비어 있는 상세를 열 수 있다', async () => {
@@ -96,8 +159,8 @@ it('장소 초안을 저장하면 목록을 갱신하고 종목과 출처가 비
     }),
     http.get(`${placesUrl}/10`, () => HttpResponse.json({ ...manualPlace, ...sharedDetail }))
   );
-  const user = renderPlaces();
-  await screen.findByText('해당 상태의 장소가 없어요.');
+  const { user, follow } = renderPlaces();
+  await screen.findByText('등록된 장소가 없어요.');
   const form = within(screen.getByRole('form', { name: '새 장소' }));
   await user.type(form.getByRole('textbox', { name: '장소명' }), manualPlace.name ?? '');
   await user.type(form.getByRole('textbox', { name: '주소' }), manualPlace.address ?? '');
@@ -107,8 +170,9 @@ it('장소 초안을 저장하면 목록을 갱신하고 종목과 출처가 비
   await user.click(form.getByRole('button', { name: '비공개 초안 저장' }));
 
   await screen.findByText('장소 #10을 비공개 초안으로 저장했어요.');
-  await user.click(await screen.findByRole('button', { name: /수동 등록 장소/ }));
-  expect((await screen.findAllByText(sharedDetail.description)).length).toBeGreaterThan(0);
+  await screen.findByRole('link', { name: '수동 등록 장소 상세 보기' });
+  follow(screen.getByRole('link', { name: '등록한 장소 상세 보기' }));
+  await screen.findByText(sharedDetail.description);
   expect(screen.getByText('등록된 종목이 없어요.')).toBeTruthy();
   expect(screen.getByText('등록된 출처가 없어요.')).toBeTruthy();
 });
@@ -170,11 +234,9 @@ it('초안을 편집할 때 하위 지역과 종목을 선택하고 입력을 �
       return HttpResponse.json(saved);
     })
   );
-  const user = renderPlaces();
-  const review = within(screen.getByRole('region', { name: '검수 전 장소' }));
-  await user.click(await review.findByRole('button', { name: /눈마루 리조트/ }));
-  await user.click(await review.findByRole('button', { name: '수정' }));
-  const form = within(review.getByRole('form', { name: '장소 초안 수정' }));
+  const { user, follow } = renderPlaces('/admin/places/detail/?id=9');
+  await user.click(await screen.findByRole('button', { name: '수정' }));
+  const form = within(screen.getByRole('form', { name: '장소 초안 수정' }));
   const region = form.getByRole<HTMLSelectElement>('combobox', { name: '지역' });
   await form.findByRole('option', { name: '강원특별자치도 평창군' });
   expect(region.value).toBe('7');
@@ -204,11 +266,11 @@ it('초안을 편집할 때 하위 지역과 종목을 선택하고 입력을 �
   expect(winter.checked).toBe(true);
   await user.click(form.getByRole('button', { name: '수정 저장' }));
 
-  await review.findByText('장소 초안을 수정했어요.');
-  expect(review.getByText('변경한 주소')).toBeTruthy();
-  expect(review.getByText('스키')).toBeTruthy();
-  expect(review.getByText('확인 항목 주소')).toBeTruthy();
-  expect(review.getByText('확인일 2020-01-02')).toBeTruthy();
-  await user.click(review.getByRole('button', { name: '목록으로' }));
-  await review.findByRole('button', { name: /변경한 주소/ });
+  await screen.findByText('장소 초안을 수정했어요.');
+  expect(screen.getByText('변경한 주소')).toBeTruthy();
+  expect(screen.getByText('스키')).toBeTruthy();
+  expect(screen.getByText('확인 항목 주소')).toBeTruthy();
+  expect(screen.getByText('확인일 2020-01-02')).toBeTruthy();
+  follow(screen.getByRole('link', { name: '목록으로' }));
+  await screen.findByText(/변경한 주소/);
 });

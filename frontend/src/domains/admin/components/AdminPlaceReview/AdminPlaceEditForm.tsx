@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { environmentCodes, seasonCodes } from '@/domains/place/api/placeApi';
 import { ApiError } from '@/shared/lib/http/apiError';
 import { updatePlaceDraft } from '../../api/adminApi';
-import { adminDraftPlacesKey, adminPlaceDetailQuery, adminPlaceEditOptionsQuery } from '../../queries/adminPlacesQuery';
+import { adminPlaceDetailQuery, adminPlaceEditOptionsQuery, adminPlacesKey } from '../../queries/adminPlacesQuery';
 import type { AdminPlaceDetail, PlaceDraftUpdateInput } from '../../types/adminPlace.type';
 import { placeField, placeFieldLabel, placeSecondaryButton } from '../adminPlaceStyles';
 import { placeVerificationFields } from './placeVerificationFields';
@@ -47,7 +47,7 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
       const { queryKey } = adminPlaceDetailQuery(place.id);
       await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(queryKey, updated);
-      void queryClient.invalidateQueries({ queryKey: adminDraftPlacesKey });
+      void queryClient.invalidateQueries({ queryKey: adminPlacesKey });
       onSaved();
     },
   });
@@ -131,7 +131,7 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
 
   return (
     <form aria-labelledby="edit-place-heading" className="space-y-4" onSubmit={submit}>
-      <h3 id="edit-place-heading" ref={focusHeading} tabIndex={-1} className="text-base font-bold">장소 초안 수정</h3>
+      <h1 id="edit-place-heading" ref={focusHeading} tabIndex={-1} className="text-2xl font-extrabold tracking-tight">장소 초안 수정</h1>
       {options.isPending && <p role="status" className="text-sm text-slate-600">지역과 종목을 불러오고 있어요.</p>}
       {options.isError && <div className="flex flex-wrap items-center gap-2">
         <p role="alert" className="text-sm text-red-700">지역과 종목 목록을 불러오지 못했어요.</p>

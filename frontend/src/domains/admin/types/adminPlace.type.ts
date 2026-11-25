@@ -11,6 +11,12 @@ export type AdminPlacePage = {
   totalElements: number;
 };
 
+export type AdminPlaceFilters = {
+  query: string;
+  status: AdminPlace['status'] | null;
+  page: number;
+};
+
 type AdminPlaceSource = Omit<PlaceDetailData['sources'][number], 'verifiedAt'> & {
   verifiedAt: string | null;
 };

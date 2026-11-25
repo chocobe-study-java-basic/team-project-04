@@ -2,10 +2,13 @@
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { usePlaceCatalog } from '@/domains/place/hooks/usePlaces';
-import { createPlaceDraft, getSnorkelingCandidates } from '../api/adminApi';
-import { adminDraftPlacesKey } from '../queries/adminPlacesQuery';
+import { createPlaceDraft } from '../api/adminApi';
+import { adminPlaceHref, readAdminPlaceFilters } from '../navigation/adminPlaceRoutes';
+import { adminPlacesKey } from '../queries/adminPlacesQuery';
 import { adminSummaryQuery } from '../queries/adminSummaryQuery';
 import { placeField, placeFieldLabel, placePanel, placeSecondaryButton } from './adminPlaceStyles';
 import AdminPlaceReview from './AdminPlaceReview/AdminPlaceReview';
@@ -13,10 +16,7 @@ import AdminPlaceReview from './AdminPlaceReview/AdminPlaceReview';
 export default function AdminPlaces() {
   const queryClient = useQueryClient();
   const catalog = usePlaceCatalog();
-  const [latestDraftId, setLatestDraftId] = useState<number>();
-  const [candidatePage, setCandidatePage] = useState(0);
-  const snorkeling = useQuery({ queryKey: ['admin', 'snorkeling-candidates', candidatePage],
-    queryFn: ({ signal }) => getSnorkelingCandidates(candidatePage, signal) });
+  const filters = readAdminPlaceFilters(useSearchParams());
   const [selectedRegionId, setSelectedRegionId] = useState('');
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
@@ -27,7 +27,7 @@ export default function AdminPlaces() {
     mutationFn: createPlaceDraft,
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: adminDraftPlacesKey }),
+        queryClient.invalidateQueries({ queryKey: adminPlacesKey }),
         queryClient.invalidateQueries({ queryKey: adminSummaryQuery.queryKey, exact: true }),
       ]);
     },
@@ -50,8 +50,7 @@ export default function AdminPlaces() {
       latitude: Number(latitude),
       longitude: Number(longitude),
     }, {
-      onSuccess: place => {
-        setLatestDraftId(place.id);
+      onSuccess: () => {
         setName('');
         setAddress('');
         setDescription('');
@@ -69,29 +68,8 @@ export default function AdminPlaces() {
           새 장소 등록
         </a>
       </header>
-      <section className={`${placePanel} mb-4`} aria-labelledby="snorkeling-review-heading">
-        <h2 id="snorkeling-review-heading" className="text-base font-bold">스노클링 조사 후보</h2>
-        <p className="mt-2 text-sm text-slate-600">입수 가능 여부 미확인 · 검수 대기 장소는 공개 추천에 표시되지 않습니다.</p>
-        {snorkeling.isPending && <p role="status" className="mt-3 text-sm">후보를 불러오는 중…</p>}
-        {snorkeling.isError && <p role="alert" className="mt-3 text-sm text-red-700">후보를 불러오지 못했어요.</p>}
-        {snorkeling.data && <>
-          <p className="mt-3 text-sm font-semibold">검수 대기 후보 {snorkeling.data.totalElements}건</p>
-          <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {snorkeling.data.items.map(item => <li key={item.candidateId} className="rounded-lg border border-slate-200 p-3 text-sm">
-              <strong>{item.facilityName}</strong>
-              <span className="block text-xs text-amber-800">입수 미확인 · {item.reviewStatus === 'PENDING' ? '검수 대기' : item.reviewStatus}</span>
-              {item.existingPlaceId && <span className="block text-xs text-slate-500">기존 장소 #{item.existingPlaceId}</span>}
-            </li>)}
-          </ul>
-          <div className="mt-3 flex items-center gap-3 text-sm">
-            <button type="button" className={placeSecondaryButton} disabled={candidatePage === 0} onClick={() => setCandidatePage(page => page - 1)}>이전</button>
-            <span>{candidatePage + 1}페이지</span>
-            <button type="button" className={placeSecondaryButton} disabled={(candidatePage + 1) * snorkeling.data.size >= snorkeling.data.totalElements} onClick={() => setCandidatePage(page => page + 1)}>다음</button>
-          </div>
-        </>}
-      </section>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)]">
-        <AdminPlaceReview key={latestDraftId} />
+        <AdminPlaceReview filters={filters} />
         <form className={`${placePanel} space-y-4`} aria-labelledby="new-place-heading" onSubmit={submit}>
           <h2 id="new-place-heading" tabIndex={-1} className="scroll-mt-24 text-base font-bold">새 장소</h2>
           <label className={placeFieldLabel}>
@@ -129,7 +107,12 @@ export default function AdminPlaces() {
           </div>
           <p className="text-sm text-slate-600">좌표를 확인한 뒤 입력해 주세요. 이 단계에서는 공개되지 않습니다.</p>
           {draft.isError && <p role="alert" className="text-sm text-red-700">장소 초안을 저장하지 못했어요. 입력값을 확인한 뒤 다시 시도해 주세요.</p>}
-          {draft.isSuccess && <p role="status" className="text-sm font-semibold text-emerald-700">장소 #{draft.data.id}을 비공개 초안으로 저장했어요.</p>}
+          {draft.isSuccess && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="text-sm font-semibold text-emerald-700">장소 #{draft.data.id}을 비공개 초안으로 저장했어요.</p>
+              <Link href={adminPlaceHref(filters, draft.data.id)} className={placeSecondaryButton}>등록한 장소 상세 보기</Link>
+            </div>
+          )}
           <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
             disabled={draft.isPending || !regionId} type="submit">
             {draft.isPending ? '저장 중…' : '비공개 초안 저장'}
