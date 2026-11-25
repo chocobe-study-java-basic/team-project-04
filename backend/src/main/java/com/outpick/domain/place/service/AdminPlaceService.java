@@ -4,6 +4,7 @@ import com.outpick.domain.member.entity.MemberRole;
 import com.outpick.domain.member.service.MemberService;
 import com.outpick.domain.place.dto.AdminPlaceDetailResponse;
 import com.outpick.domain.place.dto.AdminPlaceCandidateResponse;
+import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
 import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.dto.AdminPlaceNoticePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceNoticeRequest;
@@ -11,12 +12,15 @@ import com.outpick.domain.place.dto.AdminPlaceNoticeResponse;
 import com.outpick.domain.place.dto.AdminPlacePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceRequest;
 import com.outpick.domain.place.dto.AdminPlaceResponse;
+import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
+import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.entity.Place;
 import com.outpick.domain.place.entity.PlaceChangeEvent;
 import com.outpick.domain.place.entity.PlaceNotice;
 import com.outpick.domain.place.entity.PlacePublishStatus;
 import com.outpick.domain.place.entity.SourceRecord;
 import com.outpick.domain.place.exception.PlaceErrorCode;
+import com.outpick.domain.place.repository.PlaceActivityRepository;
 import com.outpick.domain.place.repository.PlaceChangeEventRepository;
 import com.outpick.domain.place.repository.PlaceDetailRepository;
 import com.outpick.domain.place.repository.PlaceNoticeRepository;
@@ -53,6 +57,7 @@ public class AdminPlaceService {
     private final Clock placeClock;
     private final PlaceDetailRepository details;
     private final JdbcTemplate jdbc;
+    private final PlaceActivityRepository placeActivities;
 
     public Map<String, Long> summary(long memberId) {
         requireAdmin(memberId);
@@ -91,7 +96,7 @@ public class AdminPlaceService {
         requireAdmin(memberId);
         var place = places.findById(placeId)
                 .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
-        return AdminPlaceDetailResponse.from(place, details.findAdminActivityResponses(placeId), details.findSources(placeId));
+        return adminDetail(place);
     }
 
     @Transactional
@@ -107,7 +112,7 @@ public class AdminPlaceService {
     }
 
     @Transactional
-    public AdminPlaceResponse updatePlace(long memberId, long placeId, AdminPlaceUpdateRequest request) {
+    public AdminPlaceResponse updatePlace(long memberId, long placeId, AdminPlaceBasicUpdateRequest request) {
         requireAdmin(memberId);
         var place = places.findById(placeId).orElseThrow(() ->
                 new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
@@ -130,6 +135,62 @@ public class AdminPlaceService {
         }
         place.changePublishStatus(status);
         return AdminPlaceResponse.from(place);
+    }
+
+    /**
+     * 장소 행을 잠근 뒤 초안 여부를 확인하고 기본 정보, 종목과 출처를 한 트랜잭션에서 저장합니다.
+     * 잠금 대기 중 먼저 저장된 출처도 확인할 수 있도록 커밋된 최신 데이터를 읽습니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AdminPlaceDetailResponse updateDraft(long memberId, long placeId, AdminPlaceUpdateRequest request) {
+        requireAdmin(memberId);
+        var place = places.findLockedById(placeId)
+                .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
+        if (place.getPublishStatus() != PlacePublishStatus.DRAFT) {
+            throw new BusinessException(PlaceErrorCode.PLACE_NOT_DRAFT.getErrorCode());
+        }
+        var basicInfo = request.basicInfo();
+        if (basicInfo != null) {
+            var region = regions.findById(basicInfo.regionId()).orElseThrow(() ->
+                    new ResponseStatusException(HttpStatus.BAD_REQUEST, "존재하지 않는 지역입니다."));
+            place.reviseDraftInfo(region, basicInfo.name(), basicInfo.nameAlias(), basicInfo.description(),
+                    basicInfo.address(), basicInfo.latitude(), basicInfo.longitude(), basicInfo.homepage());
+        }
+        if (request.activities() != null) {
+            replaceDraftActivities(place, request.activities());
+        }
+        if (request.source() != null) {
+            recordVerificationSource(place, memberId, request.source());
+        }
+        return adminDetail(place);
+    }
+
+    private AdminPlaceDetailResponse adminDetail(Place place) {
+        long placeId = place.getId();
+        return AdminPlaceDetailResponse.from(place, details.findAdminActivityResponses(placeId), details.findSources(placeId));
+    }
+
+    private void replaceDraftActivities(Place place, List<AdminPlaceUpdateRequest.Activity> selected) {
+        var types = placeActivities.findTypes(selected.stream().map(AdminPlaceUpdateRequest.Activity::activityTypeId).toList());
+        if (types.size() != selected.size()) {
+            throw new BusinessException(PlaceErrorCode.PLACE_INVALID_ACTIVITY_TYPE.getErrorCode());
+        }
+        var selections = selected.stream().map(activity -> new PlaceActivityRepository.Selection(
+                types.get(activity.activityTypeId()), activity.environmentType(), activity.seasons())).toList();
+        placeActivities.replaceSelections(place, selections);
+    }
+
+    /** 같은 확인 요청을 재시도하면 이미 저장한 출처를 쓰고, 다른 날 확인한 기록은 별도로 남깁니다. */
+    private void recordVerificationSource(Place place, long memberId, AdminPlaceUpdateRequest.Source source) {
+        var verifiedAt = source.verifiedOn().atStartOfDay();
+        var fields = source.verifiedFieldsValue();
+        var existing = sources.findAllByPlaceIdAndVerifierIdAndVerifiedAt(place.getId(), memberId, verifiedAt);
+        if (existing.stream().anyMatch(record -> "OFFICIAL".equals(record.getType())
+                && source.url().equals(record.getUrl()) && fields.equals(record.getVerifiedFields()))) {
+            return;
+        }
+        sources.save(SourceRecord.builder().place(place).type("OFFICIAL").url(source.url())
+                .verifiedFields(fields).verifiedAt(verifiedAt).verifierId(memberId).build());
     }
 
     public AdminPlaceNoticePageResponse notices(long memberId, long placeId, int page, int size) {

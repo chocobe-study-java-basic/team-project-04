@@ -3,6 +3,7 @@ package com.outpick.domain.place.controller;
 import com.outpick.domain.member.security.MemberPrincipal;
 import com.outpick.domain.place.dto.AdminPlaceDetailResponse;
 import com.outpick.domain.place.dto.AdminPlaceCandidateResponse;
+import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
 import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.dto.AdminEvidenceResponse;
 import com.outpick.domain.place.dto.AdminEvidenceReviewRequest;
@@ -17,6 +18,7 @@ import com.outpick.domain.place.dto.AdminPlaceNoticeVisibilityRequest;
 import com.outpick.domain.place.dto.AdminPlacePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceRequest;
 import com.outpick.domain.place.dto.AdminPlaceResponse;
+import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.entity.PlacePublishStatus;
 import com.outpick.domain.place.service.AdminPlaceService;
 import jakarta.validation.Valid;
@@ -87,9 +89,16 @@ public class AdminPlaceController {
         return service.createDraft(memberId(authentication), request);
     }
 
+    @PatchMapping("/places/{placeId}/draft")
+    public AdminPlaceDetailResponse updateDraft(
+            @PathVariable @Positive long placeId,
+            @Valid @RequestBody AdminPlaceUpdateRequest request, Authentication authentication) {
+        return service.updateDraft(memberId(authentication), placeId, request);
+    }
+
     @PatchMapping("/places/{placeId}")
     public AdminPlaceResponse updatePlace(@PathVariable @Positive long placeId,
-            @Valid @RequestBody AdminPlaceUpdateRequest request, Authentication authentication) {
+            @Valid @RequestBody AdminPlaceBasicUpdateRequest request, Authentication authentication) {
         return service.updatePlace(memberId(authentication), placeId, request);
     }
 

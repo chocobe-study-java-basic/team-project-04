@@ -26,7 +26,7 @@ public interface PlaceRepository extends JpaRepository<Place, Long> {
             """)
     Page<Place> findForAdmin(String text, PlacePublishStatus status, Pageable pageable);
 
-    /** 같은 장소의 작성 즉시 공개 요청을 순서대로 처리할 수 있도록 장소 행을 잠급니다. */
+    /** 같은 장소의 초안 수정과 공지 작성 즉시 공개를 순서대로 처리하도록 장소 행을 잠급니다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Place> findLockedById(long id);
 }
