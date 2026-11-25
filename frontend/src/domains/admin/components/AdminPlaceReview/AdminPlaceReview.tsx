@@ -60,7 +60,7 @@ export default function AdminPlaceReview({ filters }: { filters: AdminPlaceFilte
               {filters.query || filters.status ? '조건에 맞는 장소가 없어요.' : '등록된 장소가 없어요.'}
             </p>
           ) : (
-            <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+            <ul className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {result.items.map(place => (
                 <li key={place.id} className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 text-sm wrap-anywhere">
                   <div className="flex flex-wrap items-start justify-between gap-2">

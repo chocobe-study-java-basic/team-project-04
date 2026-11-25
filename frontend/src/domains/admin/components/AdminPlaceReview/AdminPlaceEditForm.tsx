@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { environmentCodes, seasonCodes } from '@/domains/place/api/placeApi';
@@ -7,16 +7,10 @@ import { updatePlaceDraft } from '../../api/adminApi';
 import { adminPlaceDetailQuery, adminPlaceEditOptionsQuery, adminPlacesKey } from '../../queries/adminPlacesQuery';
 import type { AdminPlaceDetail, PlaceDraftUpdateInput } from '../../types/adminPlace.type';
 import { placeField, placeFieldLabel, placeSecondaryButton } from '../adminPlaceStyles';
+import AdminPlaceBasicFields from './AdminPlaceBasicFields';
 import { placeVerificationFields } from './placeVerificationFields';
 
 const environments = { ...environmentCodes, '실내·실외': 'MIXED' };
-const basicTextFields = [
-  { key: 'name', label: '장소명', maxLength: 50, type: 'text' },
-  { key: 'nameAlias', label: '별칭', maxLength: 50, type: 'text' },
-  { key: 'address', label: '주소', maxLength: 100, type: 'text' },
-  { key: 'homepage', label: '공식 홈페이지', maxLength: 100, type: 'url' },
-] as const;
-
 type EditableActivity = Omit<AdminPlaceDetail['activities'][number], 'placeActivityId'>;
 
 function focusHeading(heading: HTMLHeadingElement | null) {
@@ -37,10 +31,12 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
   const options = useQuery(adminPlaceEditOptionsQuery);
   const queryClient = useQueryClient();
   const [place] = useState(initialPlace);
-  const [regionId, setRegionId] = useState(place.regionId);
+  const [regionId, setRegionId] = useState(String(place.regionId));
   const [activities, setActivities] = useState<EditableActivity[]>(place.activities);
   const [activityToAdd, setActivityToAdd] = useState('');
   const [message, setMessage] = useState('');
+  const [addingSource, setAddingSource] = useState(false);
+  const sourceFieldsId = useId();
   const save = useMutation({
     mutationFn: (input: PlaceDraftUpdateInput) => updatePlaceDraft(place.id, input),
     onSuccess: async updated => {
@@ -82,7 +78,7 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
     const latitude = field('latitude');
     const longitude = field('longitude');
     const basicInfo = {
-      regionId,
+      regionId: Number(regionId),
       name: field('name'),
       nameAlias: field('nameAlias'),
       address: field('address'),
@@ -107,7 +103,7 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
     if (JSON.stringify(updatedActivities) !== JSON.stringify(activityValues(place.activities))) {
       input.activities = updatedActivities;
     }
-    if (url || verifiedOn || verifiedFields.length > 0) {
+    if (addingSource) {
       if (!url || !verifiedOn || verifiedFields.length === 0) {
         setMessage('출처를 기록하려면 확인 항목, URL과 확인일을 모두 입력해 주세요.');
         return;
@@ -139,39 +135,8 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
           onClick={() => void options.refetch()}>다시 시도</button>
       </div>}
       <fieldset disabled={save.isPending} className="min-w-0 space-y-4">
-        <label className={placeFieldLabel}>
-          지역
-          <select className={placeField} value={regionId} onChange={event => setRegionId(Number(event.target.value))}>
-            {!regions.some(region => region.id === place.regionId)
-              && <option value={place.regionId}>{place.regionName ?? `지역 #${place.regionId}`}</option>}
-            {regions.map(region => <option key={region.id} value={region.id}>
-              {region.parentName ? `${region.parentName} ${region.name}` : region.name}
-            </option>)}
-          </select>
-        </label>
-        {basicTextFields.map(({ key, label, maxLength, type }) => (
-          <label key={key} className={placeFieldLabel}>
-            {label}
-            <input className={placeField} name={key} type={type} maxLength={maxLength} defaultValue={place[key] ?? ''} />
-          </label>
-        ))}
-        <label className={placeFieldLabel}>
-          소개
-          <textarea className={placeField} name="description" maxLength={2000} rows={4} defaultValue={place.description ?? ''} />
-        </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label className={placeFieldLabel}>
-            위도
-            <input className={placeField} name="latitude" type="number" min="-90" max="90" step="0.0000001"
-              defaultValue={place.latitude ?? ''} />
-          </label>
-          <label className={placeFieldLabel}>
-            경도
-            <input className={placeField} name="longitude" type="number" min="-180" max="180" step="0.0000001"
-              defaultValue={place.longitude ?? ''} />
-          </label>
-        </div>
-        <fieldset className="min-w-0 space-y-3 border-t border-slate-200 pt-2">
+        <AdminPlaceBasicFields place={place} regions={regions} regionId={regionId} onRegionChange={setRegionId} />
+        <fieldset className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-4">
           <legend className="text-sm font-bold">종목과 시즌</legend>
           {activities.map(activity => (
             <fieldset key={activity.activityTypeId} className="min-w-0 space-y-2 rounded-lg border border-slate-200 px-3 pb-3">
@@ -216,26 +181,39 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
             <button type="button" className={placeSecondaryButton} onClick={addActivity} disabled={!activityToAdd}>종목 추가</button>
           </div>
         </fieldset>
-        <fieldset className="min-w-0 space-y-3 border-t border-slate-200 pt-2">
-          <legend className="text-sm font-bold">확인 출처 (선택)</legend>
-          <fieldset className="min-w-0">
-            <legend className="mb-1 text-sm text-slate-700">확인 항목</legend>
-            <div className="flex flex-wrap gap-x-3 gap-y-2">
-              {[...placeVerificationFields].map(([key, label]) => (
-                <label key={key} className="inline-flex items-center gap-1.5 text-sm">
-                  <input type="checkbox" name="verifiedFields" value={key} />{label}
+        <fieldset className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-4">
+          <legend className="text-sm font-bold">새 확인 출처 (선택)</legend>
+          <button type="button" className={placeSecondaryButton} aria-expanded={addingSource} aria-controls={sourceFieldsId}
+            onClick={() => {
+              setAddingSource(!addingSource);
+              setMessage('');
+            }}>
+            {addingSource ? '출처 추가 취소' : '확인 출처 추가'}
+          </button>
+          <div id={sourceFieldsId} hidden={!addingSource}>
+            {addingSource && (
+              <div className="space-y-3">
+                <fieldset className="min-w-0">
+                  <legend className="mb-1 text-sm text-slate-700">확인 항목 (필수, 하나 이상)</legend>
+                  <div className="flex flex-wrap gap-x-3 gap-y-2">
+                    {[...placeVerificationFields].map(([key, label]) => (
+                      <label key={key} className="inline-flex items-center gap-1.5 text-sm">
+                        <input type="checkbox" name="verifiedFields" value={key} />{label}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <label className={placeFieldLabel}>
+                  출처 URL (필수)
+                  <input className={placeField} name="sourceUrl" type="url" maxLength={100} required />
                 </label>
-              ))}
-            </div>
-          </fieldset>
-          <label className={placeFieldLabel}>
-            출처 URL
-            <input className={placeField} name="sourceUrl" type="url" maxLength={100} />
-          </label>
-          <label className={placeFieldLabel}>
-            확인일
-            <input className={placeField} name="verifiedOn" type="date" min="1000-01-01" max="9999-12-31" />
-          </label>
+                <label className={placeFieldLabel}>
+                  확인일 (필수)
+                  <input className={placeField} name="verifiedOn" type="date" min="1000-01-01" max="9999-12-31" required />
+                </label>
+              </div>
+            )}
+          </div>
         </fieldset>
       </fieldset>
       {(message || save.isError) && <p role="alert" className="text-sm text-red-700">{message || error}</p>}

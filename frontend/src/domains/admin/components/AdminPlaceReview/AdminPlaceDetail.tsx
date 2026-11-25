@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { environmentLabel, seasonLabel } from '@/domains/place/api/placeApi';
 import { ApiError } from '@/shared/lib/http/apiError';
@@ -7,43 +7,26 @@ import { adminPlaceDetailQuery } from '../../queries/adminPlacesQuery';
 import { placeSecondaryButton } from '../adminPlaceStyles';
 import AdminPlaceControls from './AdminPlaceControls';
 import AdminPlaceEvidence from './AdminPlaceEvidence';
-import AdminPlaceEditForm from './AdminPlaceEditForm';
 import { placeVerificationFields } from './placeVerificationFields';
 
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
 }
 
-export default function AdminPlaceDetail({ placeId }: { placeId: number }) {
+export default function AdminPlaceDetail({ placeId, editHref }: { placeId: number; editHref: string }) {
   const detail = useQuery(adminPlaceDetailQuery(placeId));
   const place = detail.data;
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false);
   const notFound = detail.error instanceof ApiError && detail.error.details.kind === 'http'
     && detail.error.details.status === 404;
-
-  if (editing && place?.status === 'DRAFT') {
-    return (
-      <AdminPlaceEditForm place={place} onClose={() => setEditing(false)}
-        onSaved={() => {
-          setSaved(true);
-          setEditing(false);
-        }} />
-    );
-  }
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 ref={focusHeading} tabIndex={-1} className="text-2xl font-extrabold tracking-tight">장소 상세</h1>
         {place?.status === 'DRAFT' && (
-          <button type="button" className={placeSecondaryButton} onClick={() => {
-            setSaved(false);
-            setEditing(true);
-          }}>수정</button>
+          <Link href={editHref} className={placeSecondaryButton}>수정</Link>
         )}
       </div>
-      {saved && <p role="status" className="text-sm font-semibold text-emerald-700">장소 초안을 수정했어요.</p>}
       {detail.isPending && <p role="status" className="text-sm text-slate-600">장소 상세를 불러오고 있어요.</p>}
       {detail.isError && (
         <div className="flex flex-wrap items-center gap-2">

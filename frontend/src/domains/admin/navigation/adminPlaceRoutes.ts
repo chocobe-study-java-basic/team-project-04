@@ -27,12 +27,23 @@ export function readAdminPlaceFilters(params: Pick<URLSearchParams, 'get'>): Adm
   };
 }
 
-export function adminPlaceHref({ query, status, page }: AdminPlaceFilters, placeId?: number) {
+function placeHref(path: string, { query, status, page }: AdminPlaceFilters, placeId?: number) {
   const params = new URLSearchParams();
   if (placeId !== undefined) params.set('id', String(placeId));
   if (query) params.set('query', query);
   if (status) params.set('status', status);
   if (page > 0) params.set('page', String(page + 1));
-  const path = placeId === undefined ? '/admin/places/' : '/admin/places/detail/';
   return params.size ? `${path}?${params}` : path;
+}
+
+export function adminPlaceHref(filters: AdminPlaceFilters, placeId?: number) {
+  return placeHref(placeId === undefined ? '/admin/places/' : '/admin/places/detail/', filters, placeId);
+}
+
+export function adminPlaceNewHref(filters: AdminPlaceFilters) {
+  return placeHref('/admin/places/new/', filters);
+}
+
+export function adminPlaceEditHref(filters: AdminPlaceFilters, placeId: number) {
+  return placeHref('/admin/places/edit/', filters, placeId);
 }

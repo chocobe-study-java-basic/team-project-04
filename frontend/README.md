@@ -101,7 +101,7 @@ Node.js 26.x를 사용한다. 프로젝트 기준은 Node.js 26.13.0과 npm 11.2
 
 1. 도메인의 `api/`에 요청 함수를 작성하고 공통 Axios 인스턴스를 사용한다. 취소할 수 있는 조회는 TanStack Query의 `signal`을 Axios까지 전달한다.
 2. 도메인의 `queries/`에 Query Key 또는 `queryOptions`를 둔다. 서버 응답을 바꾸는 요청 조건은 Query Key에 포함한다. 여러 화면에서 같은 데이터를 읽을 때 정의된 키를 재사용한다. [장소 쿼리 키](src/domains/place/queries/placeQueryKeys.ts) · [관리자 장소 조회 옵션](src/domains/admin/queries/adminPlacesQuery.ts)
-3. 화면에서 `useQuery` 또는 도메인 Hook으로 데이터를 읽고 로딩과 오류를 처리한다. 저장에는 `useMutation`을 사용한다. 장소 초안 등록처럼 저장 결과가 여러 화면에 반영돼야 하면 기존 키를 사용해 관련 캐시를 무효화한다. [장소 조회 Hook](src/domains/place/hooks/usePlaces.ts) · [장소 초안 저장과 캐시 갱신](src/domains/admin/components/AdminPlaces.tsx)
+3. 화면에서 `useQuery` 또는 도메인 Hook으로 데이터를 읽고 로딩과 오류를 처리한다. 저장에는 `useMutation`을 사용한다. 장소 초안 등록처럼 저장 결과가 여러 화면에 반영돼야 하면 기존 키를 사용해 관련 캐시를 무효화한다. [장소 조회 Hook](src/domains/place/hooks/usePlaces.ts) · [장소 초안 저장과 캐시 갱신](<src/app/(service)/(account)/admin/places/new/_components/NewAdminPlace.tsx>)
 
 공통 조회는 `staleTime` 30초, `gcTime` 5분을 사용한다. 데이터는 30초 동안 최신으로 취급되고, 화면에서 사용하지 않는 캐시는 5분 뒤 제거된다. 조회 실패 자동 재시도와 창 포커스 복귀 시 재조회는 끄고, 네트워크 재연결 시 오래된 활성 조회를 다시 요청한다. 화면 동작에 필요한 경우 개별 조회에서 옵션을 정한다. 장소 목록은 상세 복귀 때 캐시가 남아 있으면 자동으로 재조회하지 않는다. [Query Client 설정](src/shared/lib/query/queryClient.ts)
 
