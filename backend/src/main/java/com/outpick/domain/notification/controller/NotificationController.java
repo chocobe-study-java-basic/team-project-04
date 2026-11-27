@@ -6,10 +6,16 @@ import com.outpick.domain.notification.dto.NotificationPageResponse;
 import com.outpick.domain.notification.dto.NotificationReadResponse;
 import com.outpick.domain.notification.dto.NotificationUnreadStatusResponse;
 import com.outpick.domain.notification.service.NotificationInboxService;
+import com.outpick.domain.notification.service.NotificationStreamService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -17,12 +23,27 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @RestController
 @RequestMapping("/members/me/notifications")
 @RequiredArgsConstructor
 public class NotificationController {
     private final NotificationInboxService notificationInboxService;
+    private final NotificationStreamService notificationStreamService;
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<SseEmitter> openMyNotificationStream(Authentication authentication,
+                                                                HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        var principal = (MemberSessionPrincipal) authentication.getPrincipal();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(notificationStreamService.open(principal.memberId(), session));
+    }
 
     @GetMapping
     public NotificationPageResponse findMyNotifications(

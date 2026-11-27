@@ -94,4 +94,10 @@ public class NotificationStore {
                 SELECT EXISTS(SELECT 1 FROM notification WHERE user_id = ? AND read_at IS NULL)
                 """, Boolean.class, memberId));
     }
+
+    public long findLatestNotificationId(long memberId) {
+        return jdbc.queryForObject("""
+                SELECT COALESCE(MAX(notification_id), 0) FROM notification WHERE user_id = ?
+                """, Long.class, memberId);
+    }
 }
