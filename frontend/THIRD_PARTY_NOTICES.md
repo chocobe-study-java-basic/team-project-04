@@ -1,6 +1,6 @@
 # Lucian UX/UI Prompt
 
-React adaptations of the interaction patterns: #008, #012, #041, #048, #061, #242, #262, #288, #305, #336, #381, #416, #424, #435, #436, #439, #440, #441.
+React adaptations of the interaction patterns: #008, #012, #041, #048, #061, #242, #262, #288, #305, #336, #381, #403, #404, #416, #424, #435, #436, #439, #440, #441.
 Source: https://lucianlabs.dev/en/uxui-prompt/
 Repository: https://github.com/Seokwoooo/lucian-uxui-prompt
 

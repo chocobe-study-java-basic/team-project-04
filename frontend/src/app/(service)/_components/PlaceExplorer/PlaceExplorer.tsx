@@ -64,7 +64,7 @@ export default function PlaceExplorer() {
   const areaKey = mapSearchKey(searchParams);
   const activeMapSearch = mapSearch?.to === areaKey;
   const filters = { query: search, category, region, season, environment };
-  const { catalog, places: placeQuery } = usePlaces(filters, mapBounds, activeMapSearch);
+  const { catalog, places: placeQuery } = usePlaces(filters, category === '스노클링' ? null : mapBounds, activeMapSearch);
   const searchingArea = activeMapSearch && placeQuery.fetchStatus !== 'idle';
   const listIsPrevious = placeQuery.isPlaceholderData;
   const loading = catalog.isPending || placeQuery.isPending;

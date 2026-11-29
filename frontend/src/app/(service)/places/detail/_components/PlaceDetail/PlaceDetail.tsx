@@ -158,6 +158,7 @@ export default function PlaceDetail() {
               <PlacePhotoCredit place={place} className="text-[12px]/6" />
               {[...new Map(place.sources.filter(source => safeHttpUrl(source.url) && safeHttpUrl(source.url) !== getPlacePhoto(place)?.source).map(source => [safeHttpUrl(source.url), source])).values()].map(source => <p key={source.sourceRecordId}><a href={safeHttpUrl(source.url)!} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">출처 안내 열기 ↗</a>{source.verifiedAt && <span> · 자료 확인일 <time dateTime={source.verifiedAt}>{source.verifiedAt.replace('T', ' ')}</time></span>}</p>)}
             </section>}
+            <ResearchEvidencePanel placeId={place.id} operatingInfo={place.operatingInfo} sourcesOnly/>
           </>
         )}
         <footer className="mt-10 border-t border-[#e9edf3] py-6 text-[11px] text-[#8793a7]">OUTPICK · 밖으로, 더 멀리</footer>
