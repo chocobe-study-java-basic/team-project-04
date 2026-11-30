@@ -20,7 +20,7 @@ import org.testcontainers.mysql.MySQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.flyway.locations=classpath:db/migration")
 @AutoConfigureMockMvc(addFilters = false)
 @Testcontainers
 class BackendApplicationTests {
@@ -66,6 +66,22 @@ class BackendApplicationTests {
 
         // 프로젝트의 마이그레이션 SQL 중 DB에 아직 실행하지 않은 파일이 없는지 확인합니다.
         assertThat(flyway.info().pending()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("공유 장소 데이터가 있는 DB에서 TourAPI 정기 비교 대상을 조회할 수 있다")
+    void sharedPlaceMigrationProvidesTourApiComparisonTargets() throws Exception {
+        try (var connection = dataSource.getConnection();
+             var statement = connection.createStatement();
+             var result = statement.executeQuery("""
+                     SELECT COUNT(*) FROM place_operating_info o
+                     JOIN place p ON p.place_id = o.place_id
+                     JOIN tour_api_import i ON i.content_id = o.source_content_id AND i.place_id = p.place_id
+                     WHERE p.publish_status = 1 AND o.source_url IS NOT NULL
+                     """)) {
+            assertThat(result.next()).isTrue();
+            assertThat(result.getLong(1)).isPositive();
+        }
     }
 
     @Test
