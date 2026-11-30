@@ -12,5 +12,13 @@ public record PlaceReportResponse(Long id, Long placeId, String placeName, Strin
                 report.getStatus(), report.getResolutionReason(), report.getCreatedAt());
     }
 
+    public record AdminDetail(PlaceReportResponse report, String address, String description, Long processorId) {
+        public static AdminDetail from(PlaceReport report) {
+            var place = report.getPlace();
+            return new AdminDetail(PlaceReportResponse.from(report), place.getAddress(), place.getIntroduce(),
+                    report.getProcessorId());
+        }
+    }
+
     public record Page(List<PlaceReportResponse> items, int page, int size, long totalElements) {}
 }

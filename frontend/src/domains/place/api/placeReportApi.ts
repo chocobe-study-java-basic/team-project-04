@@ -11,7 +11,7 @@ export type PlaceReport = {
   createdAt: string;
 };
 
-type PlaceReportPage = { items: PlaceReport[]; page: number; size: number; totalElements: number };
+export type PlaceReportPage = { items: PlaceReport[]; page: number; size: number; totalElements: number };
 
 const reportsUrl = '/api/v1/members/me/place-reports';
 

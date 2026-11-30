@@ -1062,6 +1062,96 @@ class AdminPlaceApiTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("제보 대상 장소"));
     }
 
+    @Test
+    @DisplayName("운영자는 제보를 반영하거나 반려하고 회원은 처리 결과와 사유를 확인한다")
+    void adminResolvesPlaceReports() throws Exception {
+        var place = publishedPlace("변경 전 장소");
+        var user = signupAndLoginForPlaceReport("resolution-reporter@example.com");
+        var admin = login("admin@example.com", "12341234");
+        var path = "/api/v1/admin/place-reports";
+        var mine = "/api/v1/members/me/place-reports";
+        var submissionPath = "/api/v1/places/" + place.getId() + "/reports";
+        Number first = JsonPath.read(mvc.perform(placeReportRequest(submissionPath, user, "장소명 오류"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        Number second = JsonPath.read(mvc.perform(placeReportRequest(submissionPath, user, "주소 오류"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String approve = """
+                {"result":"APPROVED","reason":"공식 안내 확인","changes":{"name":"수정한 장소"}}
+                """;
+        String reject = """
+                {"result":"REJECTED","reason":"현재 주소가 맞습니다"}
+                """;
+
+        mvc.perform(get(path).session(user.session())).andExpect(status().isForbidden());
+        mvc.perform(get(path + "/" + first).session(user.session())).andExpect(status().isForbidden());
+        mvc.perform(resolvePlaceReport(first, user, approve)).andExpect(status().isForbidden());
+        mvc.perform(get(path).session(admin.session()).param("status", "PENDING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2));
+        mvc.perform(get(path + "/" + first).session(admin.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.report.reason").value("장소명 오류"));
+        mvc.perform(resolvePlaceReport(first, admin, """
+                {"result":"APPROVED","reason":"확인","changes":{"name":" "}}
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(resolvePlaceReport(first, admin, approve))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+        mvc.perform(resolvePlaceReport(first, admin, reject)).andExpect(status().isConflict());
+        mvc.perform(resolvePlaceReport(second, admin, reject))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"));
+
+        entityManager.flush();
+        entityManager.clear();
+        mvc.perform(get(path).session(admin.session()).param("status", "PENDING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get(path + "/" + first).session(admin.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.processorId").isNumber());
+        mvc.perform(get(mine + "/" + first).session(user.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.resolutionReason").value("공식 안내 확인"));
+        mvc.perform(get(mine + "/" + second).session(user.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.resolutionReason").value("현재 주소가 맞습니다"));
+        mvc.perform(get("/api/v1/places/{id}", place.getId()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("수정한 장소"));
+    }
+
+    @Test
+    @DisplayName("장소 변경 저장이 실패하면 제보의 처리 상태와 사유를 함께 되돌린다")
+    void placeReportResolutionRollsBackWhenPlaceWriteFails() throws Exception {
+        var place = publishedPlace("반영 실패 검증 장소");
+        var user = signupAndLoginForPlaceReport("rollback-reporter@example.com");
+        var admin = login("admin@example.com", "12341234");
+        var request = placeReportRequest("/api/v1/places/" + place.getId() + "/reports", user, "장소명 오류");
+        Number reportId = JsonPath.read(mvc.perform(request).andExpect(status().isCreated()).andReturn()
+                .getResponse().getContentAsString(), "$.id");
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+
+        try {
+            jdbc.execute("""
+                    ALTER TABLE place ADD CONSTRAINT ck_test_place_report_rollback
+                    CHECK (name <> '강제로 저장 실패')
+                    """);
+            mvc.perform(resolvePlaceReport(reportId, admin, """
+                    {"result":"APPROVED","reason":"수정 시도","changes":{"name":"강제로 저장 실패"}}
+                    """)).andExpect(status().isInternalServerError());
+            mvc.perform(get("/api/v1/members/me/place-reports/{id}", reportId).session(user.session()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
+                    .andExpect(jsonPath("$.resolutionReason").isEmpty());
+            mvc.perform(get("/api/v1/places/{id}", place.getId()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("반영 실패 검증 장소"));
+        } finally {
+            jdbc.execute("ALTER TABLE place DROP CHECK ck_test_place_report_rollback");
+            jdbc.update("DELETE FROM place WHERE place_id = ?", place.getId());
+            jdbc.update("DELETE FROM region WHERE region_id = ?", place.getRegion().getId());
+            jdbc.update("DELETE FROM `user` WHERE email = ?", "rollback-reporter@example.com");
+        }
+    }
+
+    private MockHttpServletRequestBuilder resolvePlaceReport(Number id, Login login, String body) {
+        return patch("/api/v1/admin/place-reports/{id}/resolution", id).session(login.session())
+                .header(login.header(), login.token()).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
     private Login signupAndLoginForPlaceReport(String email) throws Exception {
         var csrf = mvc.perform(get("/api/v1/auth/csrf")).andReturn();
         var session = (MockHttpSession) csrf.getRequest().getSession(false);
