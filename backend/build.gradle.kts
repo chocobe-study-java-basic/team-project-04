@@ -51,8 +51,15 @@ tasks.withType<Test> {
 	useJUnitPlatform()
 	// 통합 테스트에서 DB 컨테이너의 실행 주기에 맞춰 알림 작업을 직접 호출한다.
 	systemProperty("outpick.notifications.poll-delay", "1d")
-	// 시연용 장소는 앱의 local 실행에서만 주입하고 통합 테스트 DB는 비워 둔다.
-	systemProperty("spring.flyway.locations", "classpath:db/migration")
+	systemProperty("spring.flyway.locations", "classpath:db/test-migration")
+}
+
+tasks.processTestResources {
+	// API 테스트는 직접 만든 장소를 사용한다. 운영용 데이터 적용은 BackendApplicationTests에서 확인한다.
+	from("src/main/resources/db/migration") {
+		exclude("V36__import_reviewed_shared_places.sql")
+		into("db/test-migration")
+	}
 }
 
 springBoot {
@@ -163,4 +170,13 @@ tasks.register<JavaExec>("exportSharedPlaceMigration") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "com.outpick.domain.place.importer.SharedPlaceMigrationExport"
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+tasks.register<JavaExec>("comparePlaceOperatingInfo") {
+	group = "application"
+	description = "공개 장소의 운영 정보 변경 후보를 JSON에 저장합니다."
+	classpath = sourceSets.main.get().runtimeClasspath
+	mainClass = "com.outpick.domain.place.importer.TourOperatingChangeCommand"
+	systemProperty("spring.devtools.restart.enabled", "false")
+	javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 }
