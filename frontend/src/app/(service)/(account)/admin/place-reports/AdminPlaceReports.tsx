@@ -1,18 +1,31 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { resolvePlaceReport, type AdminPlaceReportDetail, type ReportChanges, type ReportResolution } from '@/domains/admin/api/adminPlaceReportApi';
 import { placeField, placeFieldLabel, placePanel, placeSecondaryButton } from '@/domains/admin/components/adminPlaceStyles';
 import { adminPlaceDetailQuery, adminPlacesKey } from '@/domains/admin/queries/adminPlacesQuery';
 import { adminPlaceReportDetailQuery, adminPlaceReportListKey, adminPlaceReportListQuery } from '@/domains/admin/queries/adminPlaceReportQueries';
 import { placeQueryKeys } from '@/domains/place/queries/placeQueryKeys';
+import type { PlaceReport, PlaceReportPage } from '@/domains/place/api/placeReportApi';
+import DataTable from '@/shared/components/DataTable';
+import StatusBadge, { type StatusBadgeTone } from '@/shared/components/StatusBadge';
 import { ApiError } from '@/shared/lib/http/apiError';
 
 const path = '/admin/place-reports/';
-const statuses = { PENDING: '접수', APPROVED: '반영', REJECTED: '반려' } as const;
+const statuses = {
+  PENDING: { label: '접수', tone: 'neutral' },
+  APPROVED: { label: '반영', tone: 'success' },
+  REJECTED: { label: '반려', tone: 'danger' },
+} satisfies Record<PlaceReport['status'], { label: string; tone: StatusBadgeTone }>;
+
+function ReportStatus({ status }: { status: PlaceReport['status'] }) {
+  const { label, tone } = statuses[status];
+  return <StatusBadge tone={tone}>{label}</StatusBadge>;
+}
 
 function reportListHref(page: number, status: keyof typeof statuses | '') {
   const params = new URLSearchParams({ page: String(page) });
@@ -35,7 +48,6 @@ export default function AdminPlaceReports() {
 
 function ReportList({ page, status }: { page: number; status: keyof typeof statuses | '' }) {
   const reports = useQuery(adminPlaceReportListQuery(page, status));
-  const next = !!reports.data && (page + 1) * reports.data.size < reports.data.totalElements;
   return (
     <div className="space-y-4">
       <nav aria-label="제보 상태 필터" className="flex flex-wrap gap-2">
@@ -43,32 +55,80 @@ function ReportList({ page, status }: { page: number; status: keyof typeof statu
           <Link key={filter} className={`${placeSecondaryButton} aria-[current=true]:border-indigo-600 aria-[current=true]:text-indigo-700`}
             aria-current={status === filter ? 'true' : undefined}
             href={reportListHref(0, filter)}>
-            {filter ? statuses[filter] : '전체'}
+            {filter ? statuses[filter].label : '전체'}
           </Link>
         ))}
       </nav>
       {reports.isPending && <p role="status">제보를 불러오고 있어요.</p>}
       {reports.isError && <p role="alert" className="text-sm text-red-700">제보를 불러오지 못했어요.{' '}
         <button type="button" className="underline" onClick={() => void reports.refetch()}>다시 시도</button></p>}
-      {reports.isSuccess && (reports.data.items.length === 0 ? <p className="text-sm text-slate-600">표시할 제보가 없어요.</p> :
-        <ul className="grid gap-3">
-          {reports.data.items.map(report => (
-            <li key={report.id} className={`${placePanel} flex flex-wrap items-start justify-between gap-3`}>
-              <div className="min-w-0 flex-1 basis-48">
-                <h2 className="font-bold wrap-anywhere">{report.placeName ?? '이름 미확인 장소'}</h2>
-                <p className="mt-1 text-sm text-slate-600">{statuses[report.status]} · {report.createdAt.slice(0, 10)}</p>
-                <p className="mt-2 line-clamp-2 text-sm wrap-anywhere text-slate-700">{report.reason}</p>
-              </div>
-              <Link className={placeSecondaryButton} href={`${reportListHref(page, status)}&id=${report.id}`}>상세 보기</Link>
-            </li>
-          ))}
-        </ul>)}
-      {(page > 0 || next) && <nav aria-label="제보 목록 페이지" className="flex items-center gap-3">
-        {page > 0 && <Link className={placeSecondaryButton} href={reportListHref(page - 1, status)}>이전</Link>}
+      {reports.isSuccess && <ReportTable data={reports.data} page={page} status={status} />}
+    </div>
+  );
+}
+
+function ReportTable({ data, page, status }: { data: PlaceReportPage; page: number; status: PlaceReport['status'] | '' }) {
+  'use no memo';
+
+  const listHref = reportListHref(page, status);
+  const columns = useMemo<ColumnDef<PlaceReport>[]>(() => [
+    {
+      accessorKey: 'placeName',
+      header: '대상 장소',
+      cell: ({ row }) => <span className="block min-w-24 max-w-56 font-semibold wrap-anywhere">
+        {row.original.placeName ?? '이름 미확인 장소'}
+      </span>,
+    },
+    {
+      accessorKey: 'reason',
+      header: '제보 사유',
+      cell: ({ row }) => <span className="line-clamp-2 min-w-36 max-w-md wrap-anywhere">{row.original.reason}</span>,
+    },
+    {
+      accessorKey: 'status',
+      header: '처리 상태',
+      cell: ({ row }) => <ReportStatus status={row.original.status} />,
+    },
+    {
+      accessorKey: 'createdAt',
+      header: '접수일',
+      cell: ({ row }) => <time className="whitespace-nowrap" dateTime={row.original.createdAt}>
+        {row.original.createdAt.slice(0, 10)}
+      </time>,
+    },
+    {
+      id: 'detail',
+      header: '관리',
+      cell: ({ row }) => (
+        <Link className={`${placeSecondaryButton} whitespace-nowrap`}
+          href={`${listHref}&id=${row.original.id}`}
+          aria-label={`${row.original.placeName ?? '이름 미확인 장소'} 제보 상세 보기`}>
+          상세 보기
+        </Link>
+      ),
+    },
+  ], [listHref]);
+  const table = useReactTable({
+    columns,
+    data: data.items,
+    getRowId: report => String(report.id),
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    rowCount: data.totalElements,
+    state: { pagination: { pageIndex: page, pageSize: data.size } },
+  });
+  const next = table.getCanNextPage();
+  const previous = table.getCanPreviousPage();
+
+  return (
+    <>
+      <DataTable table={table} label="오류 제보 목록" emptyMessage="표시할 제보가 없어요." />
+      {(previous || next) && <nav aria-label="제보 목록 페이지" className="flex items-center gap-3">
+        {previous && <Link className={placeSecondaryButton} href={reportListHref(page - 1, status)}>이전</Link>}
         <span className="text-sm">{page + 1}페이지</span>
         {next && <Link className={placeSecondaryButton} href={reportListHref(page + 1, status)}>다음</Link>}
       </nav>}
-    </div>
+    </>
   );
 }
 
@@ -91,7 +151,10 @@ function ReportContent({ detail }: { detail: AdminPlaceReportDetail }) {
     <article className={`${placePanel} space-y-4`}>
       <header>
         <h2 className="text-xl font-bold wrap-anywhere">{report.placeName ?? '이름 미확인 장소'}</h2>
-        <p className="mt-1 text-sm text-slate-600">{statuses[report.status]} · {report.createdAt.slice(0, 10)}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          <ReportStatus status={report.status} />
+          <time dateTime={report.createdAt}>{report.createdAt.slice(0, 10)}</time>
+        </div>
       </header>
       <dl className="space-y-1 text-sm text-slate-700">
         <dt className="font-semibold">현재 주소</dt><dd className="wrap-anywhere">{address ?? '주소 없음'}</dd>
