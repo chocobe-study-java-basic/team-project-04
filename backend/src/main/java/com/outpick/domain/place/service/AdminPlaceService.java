@@ -129,11 +129,10 @@ public class AdminPlaceService {
         return AdminPlaceResponse.from(place);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPlaceResponse changePlaceVisibility(long memberId, long placeId, PlacePublishStatus status) {
         requireAdmin(memberId);
-        var place = places.findById(placeId).orElseThrow(() ->
-                new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
+        var place = lockPlace(placeId);
         if (status == PlacePublishStatus.PUBLISHED) {
             boolean hasVerifiedSource = details.findSources(placeId).stream()
                     .anyMatch(source -> source.verifiedAt() != null);

@@ -330,7 +330,51 @@ class AdminPlaceApiTests {
     }
 
     @Test
-    @DisplayName("비로그인 사용자의 운영자 조회와 일반 회원의 운영자 조회·등록을 거절한다")
+    @DisplayName("운영자는 공개 조건을 충족한 장소를 공개하고 숨겼다가 다시 공개할 수 있다")
+    void adminChangesPlaceVisibility() throws Exception {
+        var region = regions.save(Region.builder().name("공개 전환 테스트 지역").build());
+        var name = "공개 전환 테스트 장소";
+        var place = places.save(Place.builder().region(region).name(name).build());
+        var publicPath = "/api/v1/places/" + place.getId();
+        var admin = login("admin@example.com", "12341234");
+
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.PUBLISHED, admin)).andExpect(status().isBadRequest());
+        mvc.perform(get(publicPath)).andExpect(status().isNotFound());
+        sourceFor(place);
+        var category = ActivityCategory.builder().name("스키").build();
+        entityManager.persist(category);
+        var type = ActivityType.builder().category(category).name("스키").build();
+        entityManager.persist(type);
+        entityManager.persist(new PlaceActivity(place, type, "OUTDOOR"));
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.PUBLISHED, admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PUBLISHED"));
+        mvc.perform(get(publicPath)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/places").param("query", name))
+                .andExpect(jsonPath("$.items[0].id").value(place.getId()));
+
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.HIDDEN, admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("HIDDEN"));
+        mvc.perform(get(publicPath)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/places").param("query", name))
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.PUBLISHED, admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PUBLISHED"));
+        entityManager.flush();
+        entityManager.clear();
+        mvc.perform(get(publicPath)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/places").param("query", name))
+                .andExpect(jsonPath("$.items[0].id").value(place.getId()));
+    }
+
+    private MockHttpServletRequestBuilder placeVisibilityRequest(long placeId, PlacePublishStatus status, AuthTestClient admin) {
+        return patch("/api/v1/admin/places/{id}/visibility", placeId).cookie(admin.cookies())
+                .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"" + status.name() + "\"}");
+    }
+
+    @Test
+    @DisplayName("비로그인 사용자의 운영자 조회와 일반 회원의 운영자 조회·등록·공개 상태 변경을 거절한다")
     void memberCannotUseAdminPlaces() throws Exception {
         var place = publishedPlace("운영자 조회 권한 테스트 장소");
         var guest = mvc.perform(get("/api/v1/admin/dashboard"));
@@ -340,6 +384,8 @@ class AdminPlaceApiTests {
         mvc.perform(get("/api/v1/admin/places/edit-options")).andExpect(status().isUnauthorized());
         AuthTestClient.create(mvc).signup("place-user@example.com", "password123", "회원");
         var member = login("place-user@example.com", "password123");
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.HIDDEN, member))
+                .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/dashboard").cookie(member.cookies()))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/places").param("status", "DRAFT").cookie(member.cookies()))

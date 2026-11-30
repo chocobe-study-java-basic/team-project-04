@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
 import type { AdminPlaceDetail } from '../../types/adminPlace.type';
 import { changeAdminPlaceStatus, updateAdminPlace } from '../../api/adminApi';
-import { adminDraftPlacesKey } from '../../queries/adminPlacesQuery';
+import { adminPlacesKey } from '../../queries/adminPlacesQuery';
 import { placeField, placeFieldLabel, placeSecondaryButton } from '../adminPlaceStyles';
 
 export default function AdminPlaceControls({ place }: { place: AdminPlaceDetail }) {
@@ -13,7 +13,7 @@ export default function AdminPlaceControls({ place }: { place: AdminPlaceDetail 
   const [description, setDescription] = useState(place.description ?? '');
   const [error, setError] = useState('');
   const refresh = async () => { await Promise.all([
-    client.invalidateQueries({ queryKey: adminDraftPlacesKey }),
+    client.invalidateQueries({ queryKey: adminPlacesKey }),
     client.invalidateQueries({ queryKey: ['admin', 'places', 'detail', place.id] }),
   ]); };
   const edit = useMutation({ mutationFn: () => updateAdminPlace(place.id, { name: name.trim(), address: address.trim(), description: description.trim() }),

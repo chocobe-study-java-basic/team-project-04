@@ -75,6 +75,10 @@ export async function updatePlaceDraft(placeId: number, input: PlaceDraftUpdateI
     { headers: await csrfHeader() })).data;
 }
 
+export async function changePlaceVisibility(placeId: number, visible: boolean): Promise<AdminPlace> {
+  return changeAdminPlaceStatus(placeId, visible ? 'PUBLISHED' : 'HIDDEN');
+}
+
 export async function updatePlaceVerificationSource(placeId: number, sourceId: number, input: PlaceVerificationInput) {
   return (await apiClient.patch<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/sources/${sourceId}`, input,
     { headers: await csrfHeader() })).data;
