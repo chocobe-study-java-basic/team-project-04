@@ -1020,6 +1020,69 @@ class AdminPlaceApiTests {
         mvc.perform(visibilityRequest(path + "/" + draft.getId(), true, member)).andExpect(status().isForbidden());
     }
 
+    @Test
+    @DisplayName("회원은 공개 장소에 오류를 제보하고 자신의 접수 목록과 상세만 조회할 수 있다")
+    void memberSubmitsAndReadsOnlyOwnPlaceReports() throws Exception {
+        var place = publishedPlace("제보 대상 장소");
+        var draft = places.saveAndFlush(Place.builder().region(place.getRegion()).name("미공개 장소").build());
+        var reporter = signupAndLoginForPlaceReport("reporter@example.com");
+        var other = signupAndLoginForPlaceReport("other-reporter@example.com");
+        String path = "/api/v1/places/" + place.getId() + "/reports";
+        String mine = "/api/v1/members/me/place-reports";
+
+        var guestCsrf = mvc.perform(get("/api/v1/auth/csrf")).andReturn();
+        var guestToken = JsonPath.parse(guestCsrf.getResponse().getContentAsString());
+        mvc.perform(post(path).session((MockHttpSession) guestCsrf.getRequest().getSession(false))
+                        .header(guestToken.<String>read("$.headerName"), guestToken.<String>read("$.token"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"주소 오류\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(mine)).andExpect(status().isUnauthorized());
+        mvc.perform(placeReportRequest(path, reporter, " ")).andExpect(status().isBadRequest());
+        mvc.perform(placeReportRequest("/api/v1/places/" + draft.getId() + "/reports", reporter, "주소 오류"))
+                .andExpect(status().isNotFound());
+
+        var created = mvc.perform(placeReportRequest(path, reporter, "  주소 오류  "))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.reason").value("주소 오류")).andReturn();
+        Number reportId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        entityManager.flush();
+        entityManager.clear();
+
+        mvc.perform(get(mine).session(reporter.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(reportId));
+        mvc.perform(get(mine + "/{id}", reportId).session(reporter.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.placeId").value(place.getId()))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(get(mine).session(other.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get(mine + "/{id}", reportId).session(other.session())).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/places/{id}", place.getId()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("제보 대상 장소"));
+    }
+
+    private Login signupAndLoginForPlaceReport(String email) throws Exception {
+        var csrf = mvc.perform(get("/api/v1/auth/csrf")).andReturn();
+        var session = (MockHttpSession) csrf.getRequest().getSession(false);
+        var token = JsonPath.parse(csrf.getResponse().getContentAsString());
+        mvc.perform(post("/api/v1/auth/signup").session(session)
+                        .header(token.<String>read("$.headerName"), token.<String>read("$.token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"password123","nickname":"제보 회원"}
+                                """.formatted(email)))
+                .andExpect(status().isCreated());
+        return login(email, "password123");
+    }
+
+    private MockHttpServletRequestBuilder placeReportRequest(String path, Login login, String reason) {
+        return post(path).session(login.session()).header(login.header(), login.token())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"reason":"%s"}
+                        """.formatted(reason));
+    }
+
     private ActivityType activityType(String name) {
         var category = ActivityCategory.builder().name(name + " 분류").build();
         entityManager.persist(category);

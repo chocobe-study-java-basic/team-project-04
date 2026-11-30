@@ -39,6 +39,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/places", "/api/v1/places/filters", "/api/v1/places/{placeId}").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/places/{placeId}/research-details", "/api/v1/places/{placeId}/verified-details", "/api/v1/places/{placeId}/snorkeling-safety", "/api/v1/places/{placeId}/fishery-protection").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/places/{placeId}/reviews").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/places/{placeId}/reports").hasRole("USER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/members/me/place-reports",
+                                "/api/v1/members/me/place-reports/{reportId}").hasRole("USER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/review-photos/{assetId}").permitAll()
                         .requestMatchers("/actuator/health", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .anyRequest().authenticated()
