@@ -1,39 +1,52 @@
 package com.outpick.domain.notification.service;
 
+import com.outpick.domain.member.repository.MemberRepository;
+import com.outpick.domain.member.security.MemberAuthenticationRevoked;
+import com.outpick.domain.member.security.MemberPrincipal;
 import com.outpick.domain.notification.repository.NotificationStore;
-import jakarta.servlet.http.HttpSession;
-import jakarta.servlet.http.HttpSessionEvent;
-import jakarta.servlet.http.HttpSessionIdListener;
-import jakarta.servlet.http.HttpSessionListener;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class NotificationStreamService implements HttpSessionListener, HttpSessionIdListener {
+public class NotificationStreamService {
     private static final long STREAM_TIMEOUT_MILLIS = Duration.ofMinutes(30).toMillis();
     private static final int MAX_PENDING_EVENTS = 64;
     private static final int REPLAY_BATCH_SIZE = 100;
 
     private final NotificationStore notificationStore;
+    private final MemberRepository members;
+    private final Clock clock;
     private final ConcurrentHashMap<Long, Set<Connection>> connectionsByMember = new ConcurrentHashMap<>();
+    private final ScheduledThreadPoolExecutor expiryScheduler = createExpiryScheduler();
 
-    public SseEmitter open(long memberId, HttpSession session, Long lastNotificationId) {
-        var sessionId = session.getId();
+    public SseEmitter open(MemberPrincipal principal, Long lastNotificationId) {
+        if (!clock.instant().isBefore(principal.accessExpiresAt())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        long memberId = principal.memberId();
         var emitter = new SseEmitter(STREAM_TIMEOUT_MILLIS);
-        var connection = new Connection(memberId, sessionId, emitter);
+        var connection = new Connection(principal, emitter);
 
         emitter.onCompletion(() -> remove(connection));
         emitter.onTimeout(() -> remove(connection));
@@ -50,10 +63,14 @@ public class NotificationStreamService implements HttpSessionListener, HttpSessi
             try {
                 long cursor = connection.recovering ? lastNotificationId
                         : notificationStore.findLatestNotificationId(memberId);
-                if (!isCurrentSession(session, sessionId)) {
-                    close(connection);
-                    return emitter;
+                // 인증 필터를 통과한 뒤 로그아웃이 확정됐을 수 있으므로 연결 등록 후 버전을 다시 확인한다.
+                boolean current = members.existsByIdAndAuthVersionAndStatus(memberId, principal.authVersion(), "ACTIVE");
+                var remaining = Duration.between(clock.instant(), principal.accessExpiresAt());
+                if (!current || remaining.isNegative() || remaining.isZero()) {
+                    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
                 }
+                connection.expiry = expiryScheduler.schedule(() -> closeAsync(connection),
+                        remaining.toNanos(), TimeUnit.NANOSECONDS);
                 connection.lastQueuedNotificationId = cursor;
                 if (connection.recovering) {
                     Thread.startVirtualThread(() -> replay(connection, cursor));
@@ -61,7 +78,7 @@ public class NotificationStreamService implements HttpSessionListener, HttpSessi
                     send(connection, ready(cursor));
                 }
             } catch (RuntimeException exception) {
-                close(connection);
+                closeAsync(connection);
                 throw exception;
             }
         }
@@ -78,7 +95,7 @@ public class NotificationStreamService implements HttpSessionListener, HttpSessi
                     connection.replayRequested = false;
                 }
 
-                var ids = notificationStore.findNotificationIdsAfter(connection.memberId, cursor, REPLAY_BATCH_SIZE);
+                var ids = notificationStore.findNotificationIdsAfter(connection.principal.memberId(), cursor, REPLAY_BATCH_SIZE);
                 synchronized (connection) {
                     if (connection.closed) {
                         return;
@@ -108,7 +125,7 @@ public class NotificationStreamService implements HttpSessionListener, HttpSessi
                 }
             }
         } catch (RuntimeException exception) {
-            log.warn("재연결 알림 복구 실패. memberId={}", connection.memberId, exception);
+            log.warn("재연결 알림 복구 실패. memberId={}", connection.principal.memberId(), exception);
             closeAsync(connection);
         }
     }
@@ -139,38 +156,35 @@ public class NotificationStreamService implements HttpSessionListener, HttpSessi
                 enqueue(connection, 0, SseEmitter.event().comment("heartbeat"))));
     }
 
-    @Override
-    public void sessionDestroyed(HttpSessionEvent event) {
-        closeSession(event.getSession().getId());
-    }
-
-    @Override
-    public void sessionIdChanged(HttpSessionEvent event, String oldSessionId) {
-        closeSession(oldSessionId);
-    }
-
-    private boolean isCurrentSession(HttpSession session, String sessionId) {
-        try {
-            // 연결 등록 중 세션이 무효화됐다면 getCreationTime()에서 IllegalStateException이 발생한다.
-            session.getCreationTime();
-            return sessionId.equals(session.getId());
-        } catch (IllegalStateException exception) {
-            return false;
+    @TransactionalEventListener
+    void closeRevokedConnections(MemberAuthenticationRevoked event) {
+        var connections = connectionsByMember.get(event.memberId());
+        if (connections != null) {
+            connections.stream()
+                    .filter(connection -> connection.principal.authVersion() <= event.authVersion())
+                    .toList().forEach(this::closeAsync);
         }
     }
 
-    private void closeSession(String sessionId) {
-        connectionsByMember.values().forEach(connections -> connections.stream()
-                .filter(connection -> connection.sessionId.equals(sessionId))
-                .forEach(this::close));
+    private static ScheduledThreadPoolExecutor createExpiryScheduler() {
+        var scheduler = new ScheduledThreadPoolExecutor(1, Thread.ofPlatform().daemon().name("sse-token-expiry").factory());
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
     }
 
-    private void close(Connection connection) {
-        remove(connection);
-        connection.emitter.complete();
+    @PreDestroy
+    void stopExpiryScheduler() {
+        expiryScheduler.shutdownNow();
     }
 
     private boolean send(Connection connection, SseEmitter.SseEventBuilder event) {
+        if (connection.closed) {
+            return false;
+        }
+        if (!clock.instant().isBefore(connection.principal.accessExpiresAt())) {
+            closeAsync(connection);
+            return false;
+        }
         try {
             connection.emitter.send(event);
             return true;
@@ -209,8 +223,9 @@ public class NotificationStreamService implements HttpSessionListener, HttpSessi
     }
 
     private void closeAsync(Connection connection) {
-        remove(connection);
-        Thread.startVirtualThread(connection.emitter::complete);
+        if (remove(connection)) {
+            Thread.startVirtualThread(connection.emitter::complete);
+        }
     }
 
     private void drain(Connection connection) {
@@ -227,27 +242,34 @@ public class NotificationStreamService implements HttpSessionListener, HttpSessi
         }
     }
 
-    private void remove(Connection connection) {
+    private boolean remove(Connection connection) {
         synchronized (connection) {
+            if (connection.closed) {
+                return false;
+            }
             connection.closed = true;
             connection.pending.clear();
+            if (connection.expiry != null) {
+                connection.expiry.cancel(false);
+            }
         }
-        connectionsByMember.computeIfPresent(connection.memberId, (memberId, connections) -> {
+        connectionsByMember.computeIfPresent(connection.principal.memberId(), (memberId, connections) -> {
             connections.remove(connection);
             return connections.isEmpty() ? null : connections;
         });
+        return true;
     }
 
     @RequiredArgsConstructor
     private static class Connection {
-        private final long memberId;
-        private final String sessionId;
+        private final MemberPrincipal principal;
         private final SseEmitter emitter;
         private final ArrayDeque<SseEmitter.SseEventBuilder> pending = new ArrayDeque<>();
         private long lastQueuedNotificationId;
         private boolean recovering;
         private boolean replayRequested;
         private boolean draining;
-        private boolean closed;
+        private volatile boolean closed;
+        private ScheduledFuture<?> expiry;
     }
 }

@@ -8,8 +8,10 @@ import com.outpick.domain.member.exception.MemberErrorCode;
 import com.outpick.domain.member.repository.MemberRepository;
 import com.outpick.domain.member.repository.PasswordResetTokenRepository;
 import com.outpick.domain.member.repository.RefreshTokenRepository;
+import com.outpick.domain.member.security.MemberAuthenticationRevoked;
 import com.outpick.global.error.BusinessException;
 import java.util.Locale;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,15 +24,18 @@ public class MemberService {
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final FavoriteRepository favoriteRepository;
+    private final ApplicationEventPublisher events;
 
     public MemberService(MemberRepository memberRepository, PasswordEncoder passwordEncoder,
                          PasswordResetTokenRepository passwordResetTokenRepository,
-                         RefreshTokenRepository refreshTokenRepository, FavoriteRepository favoriteRepository) {
+                         RefreshTokenRepository refreshTokenRepository, FavoriteRepository favoriteRepository,
+                         ApplicationEventPublisher events) {
         this.memberRepository = memberRepository;
         this.passwordEncoder = passwordEncoder;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.favoriteRepository = favoriteRepository;
+        this.events = events;
     }
 
     @Transactional
@@ -72,7 +77,10 @@ public class MemberService {
 
     @Transactional
     public void revokeAllLogins(Long id) {
-        findActiveMember(id).revokeLogins();
+        var member = findActiveMember(id);
+        var revoked = new MemberAuthenticationRevoked(id, member.getAuthVersion());
+        member.revokeLogins();
+        events.publishEvent(revoked);
     }
 
     @Transactional
@@ -85,5 +93,6 @@ public class MemberService {
         refreshTokenRepository.deleteAllByMemberId(id);
         favoriteRepository.deleteAllByMemberId(id);
         memberRepository.delete(member);
+        events.publishEvent(new MemberAuthenticationRevoked(id, member.getAuthVersion()));
     }
 }

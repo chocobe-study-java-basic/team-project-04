@@ -36,17 +36,16 @@ public class NotificationController {
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> openMyNotificationStream(Authentication authentication,
                                                                 HttpServletRequest request) {
-        var session = request.getSession(false);
-        if (session == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
-        }
-        var principal = (MemberSessionPrincipal) authentication.getPrincipal();
+        var principal = (MemberPrincipal) authentication.getPrincipal();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(notificationStreamService.open(principal.memberId(), session, lastNotificationId(request)));
+                .body(notificationStreamService.open(principal, lastNotificationId(request)));
     }
 
     private Long lastNotificationId(HttpServletRequest request) {
         var value = request.getHeader("Last-Event-ID");
+        if (value == null) {
+            value = request.getParameter("afterId");
+        }
         if (value == null) {
             return null;
         }
