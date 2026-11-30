@@ -39,9 +39,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -166,6 +170,157 @@ class NotificationStreamApiTests {
         }
     }
 
+    @Test
+    @DisplayName("첫 기준점 0부터 내 알림만 묶음으로 복구하며 다시 연결하면 받은 묶음 다음부터 이어받는다")
+    void replaysOwnNotificationsFromTheLastReceivedBatch() throws Exception {
+        var session = memberSession(42);
+        when(store.findLatestNotificationId(42)).thenReturn(0L, 108L);
+        when(store.findNotificationIdsAfter(eq(42L), eq(0L), anyInt())).thenReturn(List.of(103L, 106L));
+        when(store.findNotificationIdsAfter(eq(42L), eq(106L), anyInt())).thenReturn(List.of(108L));
+        try {
+            assertThat(open(session).getResponse().getContentAsString()).contains("id:0\n");
+            var replay = open(session, "0");
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                    assertThat(replay.getResponse().getContentAsString()).containsSubsequence(
+                            "event:notification-replay\nid:106\ndata:{\"notificationIds\":[\"103\",\"106\"]}\n",
+                            "event:notification-replay\nid:108\ndata:{\"notificationIds\":[\"108\"]}\n",
+                            "event:ready\nid:108\n"));
+            var resumed = open(session, "106");
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                    assertThat(resumed.getResponse().getContentAsString())
+                            .containsSubsequence("event:notification-replay\nid:108\n", "event:ready\nid:108\n")
+                            .doesNotContain("\"103\"", "\"106\""));
+
+            var fresh = open(session);
+            assertThat(fresh.getResponse().getContentAsString()).contains("event:ready\nid:108\n")
+                    .doesNotContain("event:notification-replay\n");
+        } finally {
+            streams.sessionDestroyed(new HttpSessionEvent(session));
+        }
+    }
+
+    @Test
+    @DisplayName("마지막 복구 조회 중에 도착한 신호를 복구하고 ready 이후의 알림은 실시간으로 전송한다")
+    void catchesUpDuringReplayBeforeSwitchingToLive() throws Exception {
+        var session = memberSession(42);
+        var replayQueryStarted = new CountDownLatch(1);
+        var finishReplayQuery = new CountDownLatch(1);
+        var dispatchFinished = new CountDownLatch(1);
+        when(store.findNotificationIdsAfter(eq(42L), eq(100L), anyInt())).thenReturn(List.of(103L, 108L));
+        when(store.findNotificationIdsAfter(eq(42L), eq(108L), anyInt())).thenAnswer(invocation -> {
+            replayQueryStarted.countDown();
+            assertThat(finishReplayQuery.await(5, TimeUnit.SECONDS)).isTrue();
+            return List.of();
+        }).thenReturn(List.of(110L));
+        when(store.findRecipientsForEvent(201)).thenReturn(List.of(new NotificationRecipient(42, 110)));
+        when(store.findRecipientsForEvent(202)).thenAnswer(invocation -> {
+            dispatchFinished.countDown();
+            return List.of();
+        });
+        when(store.findRecipientsForEvent(203)).thenReturn(List.of(new NotificationRecipient(42, 115)));
+        try {
+            var stream = open(session, "100");
+            assertThat(replayQueryStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            commitNotifications(201);
+            commitNotifications(202);
+            assertThat(dispatchFinished.await(2, TimeUnit.SECONDS)).isTrue();
+            finishReplayQuery.countDown();
+
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                    assertThat(stream.getResponse().getContentAsString()).contains("event:ready\nid:110\n"));
+            commitNotifications(203);
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                    assertThat(stream.getResponse().getContentAsString()).containsSubsequence(
+                            "event:notification-replay\nid:108\n", "event:notification-replay\nid:110\n",
+                            "event:ready\nid:110\n", "event:notification\nid:115\n")
+                            .doesNotContain("event:notification\nid:110\n"));
+        } finally {
+            finishReplayQuery.countDown();
+            streams.sessionDestroyed(new HttpSessionEvent(session));
+        }
+    }
+
+    @Test
+    @DisplayName("수신자 조회 실패 시 기존 연결을 종료해 다음 알림이 건너뛴 ID를 재연결에서 복구한다")
+    void reconnectsAfterRecipientLookupFailure() throws Exception {
+        var session = memberSession(42);
+        when(store.findLatestNotificationId(42)).thenReturn(100L);
+        when(store.findRecipientsForEvent(201)).thenThrow(new IllegalStateException("수신자 조회 실패"));
+        when(store.findRecipientsForEvent(202)).thenReturn(List.of(new NotificationRecipient(42, 108)));
+        when(store.findNotificationIdsAfter(eq(42L), eq(100L), anyInt())).thenReturn(List.of(103L, 108L));
+        try {
+            var oldStream = open(session);
+            commitNotifications(201);
+            commitNotifications(202);
+            assertThat(oldStream.getAsyncResult(2000)).isNull();
+            assertThat(oldStream.getResponse().getContentAsString()).doesNotContain("id:108\n");
+
+            var newStream = open(session, "100");
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                    assertThat(newStream.getResponse().getContentAsString()).containsSubsequence(
+                            "event:notification-replay\nid:108\ndata:{\"notificationIds\":[\"103\",\"108\"]}\n",
+                            "event:ready\nid:108\n"));
+        } finally {
+            streams.sessionDestroyed(new HttpSessionEvent(session));
+        }
+    }
+
+    @Test
+    @DisplayName("전송 준비 대기열이 가득 차면 연결을 종료하고 거절된 알림을 재연결에서 복구한다")
+    void reconnectsAfterDispatchQueueRejectsAnEvent() throws Exception {
+        var session = memberSession(42);
+        var dispatchStarted = new CountDownLatch(1);
+        var releaseDispatcher = new CountDownLatch(1);
+        var queueDrained = new CountDownLatch(1);
+        long firstEvent = 300;
+        long lastQueuedEvent = firstEvent + 256;
+        long rejectedEvent = lastQueuedEvent + 1;
+        when(store.findLatestNotificationId(42)).thenReturn(100L);
+        when(store.findRecipientsForEvent(firstEvent)).thenAnswer(invocation -> {
+            dispatchStarted.countDown();
+            assertThat(releaseDispatcher.await(10, TimeUnit.SECONDS)).isTrue();
+            return List.of();
+        });
+        when(store.findRecipientsForEvent(lastQueuedEvent)).thenAnswer(invocation -> {
+            queueDrained.countDown();
+            return List.of();
+        });
+        when(store.findNotificationIdsAfter(eq(42L), eq(100L), anyInt())).thenReturn(List.of(103L));
+        try {
+            var oldStream = open(session);
+            commitNotifications(firstEvent);
+            assertThat(dispatchStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            for (long eventId = firstEvent + 1; eventId <= rejectedEvent; eventId++) {
+                commitNotifications(eventId);
+            }
+            assertThat(oldStream.getAsyncResult(2000)).isNull();
+            var newStream = open(session, "100");
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                    assertThat(newStream.getResponse().getContentAsString()).containsSubsequence(
+                            "event:notification-replay\nid:103\n", "event:ready\nid:103\n"));
+        } finally {
+            releaseDispatcher.countDown();
+            streams.sessionDestroyed(new HttpSessionEvent(session));
+        }
+        assertThat(queueDrained.await(2, TimeUnit.SECONDS)).isTrue();
+        verify(store, never()).findRecipientsForEvent(rejectedEvent);
+    }
+
+    @Test
+    @DisplayName("음수나 숫자 범위를 초과한 재연결 ID는 400으로 거절한다")
+    void rejectsInvalidCursor() throws Exception {
+        var session = memberSession(42);
+        for (var cursor : List.of("-1", "abc", "9223372036854775808")) {
+            mvc.perform(get(STREAM).session(session).accept(MediaType.TEXT_EVENT_STREAM).header("Last-Event-ID", cursor))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    private void commitNotifications(long eventId) {
+        new TransactionTemplate(new TestTransactionManager())
+                .executeWithoutResult(status -> events.publishEvent(new NotificationsSaved(eventId)));
+    }
+
     private static class TestTransactionManager extends AbstractPlatformTransactionManager {
         @Override protected Object doGetTransaction() { return new Object(); }
         @Override protected void doBegin(Object transaction, TransactionDefinition definition) { }
@@ -174,7 +329,15 @@ class NotificationStreamApiTests {
     }
 
     private MvcResult open(MockHttpSession session) throws Exception {
-        return mvc.perform(get(STREAM).session(session).accept(MediaType.TEXT_EVENT_STREAM))
+        return open(session, null);
+    }
+
+    private MvcResult open(MockHttpSession session, String cursor) throws Exception {
+        var requestBuilder = get(STREAM).session(session).accept(MediaType.TEXT_EVENT_STREAM);
+        if (cursor != null) {
+            requestBuilder.header("Last-Event-ID", cursor);
+        }
+        return mvc.perform(requestBuilder)
                 .andExpect(status().isOk())
                 .andExpect(request().asyncStarted())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))

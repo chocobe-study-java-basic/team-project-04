@@ -101,6 +101,15 @@ public class NotificationStore {
                 """, Long.class, memberId);
     }
 
+    public List<Long> findNotificationIdsAfter(long memberId, long afterId, int limit) {
+        return jdbc.queryForList("""
+                SELECT notification_id FROM notification
+                WHERE user_id = ? AND notification_id > ?
+                ORDER BY notification_id
+                LIMIT ?
+                """, Long.class, memberId, afterId, limit);
+    }
+
     public List<NotificationRecipient> findRecipientsForEvent(long eventId) {
         return jdbc.query("""
                 SELECT user_id, notification_id FROM notification

@@ -42,7 +42,22 @@ public class NotificationController {
         }
         var principal = (MemberSessionPrincipal) authentication.getPrincipal();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(notificationStreamService.open(principal.memberId(), session));
+                .body(notificationStreamService.open(principal.memberId(), session, lastNotificationId(request)));
+    }
+
+    private Long lastNotificationId(HttpServletRequest request) {
+        var value = request.getHeader("Last-Event-ID");
+        if (value == null) {
+            return null;
+        }
+        if (value.matches("[0-9]{1,19}")) {
+            try {
+                return Long.parseLong(value);
+            } catch (NumberFormatException exception) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "유효하지 않은 마지막 알림 ID입니다.", exception);
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "유효하지 않은 마지막 알림 ID입니다.");
     }
 
     @GetMapping

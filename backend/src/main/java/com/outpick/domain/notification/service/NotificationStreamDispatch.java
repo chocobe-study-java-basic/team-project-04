@@ -28,6 +28,7 @@ public class NotificationStreamDispatch {
             dispatcher.execute(() -> dispatch(event.eventId()));
         } catch (RejectedExecutionException exception) {
             log.warn("실시간 알림 전송 대기열 등록 실패. eventId={}", event.eventId());
+            notificationStreamService.reconnectAfterDispatchFailure();
         }
     }
 
@@ -38,6 +39,7 @@ public class NotificationStreamDispatch {
             }
         } catch (RuntimeException exception) {
             log.warn("저장된 알림의 실시간 전송 준비 실패. eventId={}", eventId, exception);
+            notificationStreamService.reconnectAfterDispatchFailure();
         }
     }
 
