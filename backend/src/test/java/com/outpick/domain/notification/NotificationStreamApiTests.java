@@ -4,7 +4,10 @@ import com.outpick.domain.member.repository.MemberRepository;
 import com.outpick.domain.member.security.MemberSessionPrincipal;
 import com.outpick.domain.notification.controller.NotificationController;
 import com.outpick.domain.notification.repository.NotificationStore;
+import com.outpick.domain.notification.repository.NotificationStore.NotificationRecipient;
 import com.outpick.domain.notification.service.NotificationInboxService;
+import com.outpick.domain.notification.service.NotificationStreamDispatch;
+import com.outpick.domain.notification.service.NotificationStreamDispatch.NotificationsSaved;
 import com.outpick.domain.notification.service.NotificationStreamService;
 import com.outpick.global.config.SecurityConfig;
 import com.outpick.global.config.WebConfig;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -27,10 +31,19 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -39,19 +52,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(NotificationController.class)
-@Import({WebConfig.class, SecurityConfig.class, NotificationStreamService.class,
+@Import({WebConfig.class, SecurityConfig.class, NotificationStreamService.class, NotificationStreamDispatch.class,
         NotificationStreamApiTests.MvcSecurity.class})
 class NotificationStreamApiTests {
     private static final String STREAM = "/api/v1/members/me/notifications/stream";
 
     @Autowired MockMvc mvc;
     @Autowired NotificationStreamService streams;
+    @Autowired ApplicationEventPublisher events;
     @MockitoBean MemberRepository members;
     @MockitoBean NotificationInboxService inbox;
     @MockitoBean NotificationStore store;
 
     @TestConfiguration(proxyBeanMethods = false)
     @EnableWebSecurity
+    @EnableTransactionManagement
     static class MvcSecurity {
     }
 
@@ -88,8 +103,10 @@ class NotificationStreamApiTests {
             streams.sendHeartbeat();
 
             assertThat(firstTab.getResponse().getContentAsString()).doesNotContain(":heartbeat");
-            assertThat(secondTab.getResponse().getContentAsString()).contains(":heartbeat\n");
-            assertThat(otherSessionTab.getResponse().getContentAsString()).contains(":heartbeat\n");
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() -> {
+                assertThat(secondTab.getResponse().getContentAsString()).contains(":heartbeat\n");
+                assertThat(otherSessionTab.getResponse().getContentAsString()).contains(":heartbeat\n");
+            });
 
             streams.sessionDestroyed(new HttpSessionEvent(firstSession));
             assertThat(secondTab.getAsyncResult(1000)).isNull();
@@ -98,11 +115,62 @@ class NotificationStreamApiTests {
 
             streams.sendHeartbeat();
             assertThat(secondTab.getResponse().getContentAsString()).isEqualTo(closedBody);
-            assertThat(otherSessionTab.getResponse().getContentAsString().split(":heartbeat", -1)).hasSize(3);
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+                    assertThat(otherSessionTab.getResponse().getContentAsString().split(":heartbeat", -1)).hasSize(3));
         } finally {
             streams.sessionDestroyed(new HttpSessionEvent(firstSession));
             streams.sessionDestroyed(new HttpSessionEvent(secondSession));
         }
+    }
+
+    @Test
+    @DisplayName("커밋한 알림만 수신 회원의 각 탭에 순서대로 전달한다")
+    void sendsOnlyCommittedNotificationsToRecipientTabs() throws Exception {
+        var recipient = memberSession(42);
+        var other = memberSession(43);
+        when(store.findLatestNotificationId(42)).thenReturn(10L);
+        when(store.findRecipientsForEvent(101)).thenReturn(List.of(new NotificationRecipient(42, 10)));
+        when(store.findRecipientsForEvent(102)).thenReturn(List.of(new NotificationRecipient(42, 11)));
+        when(store.findRecipientsForEvent(103)).thenReturn(List.of(new NotificationRecipient(42, 12)));
+        when(store.findRecipientsForEvent(104)).thenReturn(List.of(new NotificationRecipient(42, 13)));
+
+        try {
+            var firstTab = open(recipient);
+            var secondTab = open(recipient);
+            var otherTab = open(other);
+            var transactions = new TransactionTemplate(new TestTransactionManager());
+            transactions.executeWithoutResult(status -> {
+                events.publishEvent(new NotificationsSaved(104));
+                status.setRollbackOnly();
+            });
+            transactions.executeWithoutResult(status -> events.publishEvent(new NotificationsSaved(101)));
+            transactions.executeWithoutResult(status -> {
+                events.publishEvent(new NotificationsSaved(102));
+                verify(store, never()).findRecipientsForEvent(102);
+            });
+            transactions.executeWithoutResult(status -> events.publishEvent(new NotificationsSaved(103)));
+
+            await().atMost(Duration.ofSeconds(2)).untilAsserted(() -> {
+                for (var tab : List.of(firstTab, secondTab)) {
+                    assertThat(tab.getResponse().getContentAsString()).containsSubsequence("event:ready\n", "id:10\n",
+                            "event:notification\n", "id:11\n", "data:{\"notificationId\":\"11\"}\n",
+                            "event:notification\n", "id:12\n", "data:{\"notificationId\":\"12\"}\n")
+                            .doesNotContain("\"notificationId\":\"10\"", "id:13\n");
+                }
+            });
+            assertThat(otherTab.getResponse().getContentAsString()).doesNotContain("event:notification\n");
+            verify(store, never()).findRecipientsForEvent(104);
+        } finally {
+            streams.sessionDestroyed(new HttpSessionEvent(recipient));
+            streams.sessionDestroyed(new HttpSessionEvent(other));
+        }
+    }
+
+    private static class TestTransactionManager extends AbstractPlatformTransactionManager {
+        @Override protected Object doGetTransaction() { return new Object(); }
+        @Override protected void doBegin(Object transaction, TransactionDefinition definition) { }
+        @Override protected void doCommit(DefaultTransactionStatus status) { }
+        @Override protected void doRollback(DefaultTransactionStatus status) { }
     }
 
     private MvcResult open(MockHttpSession session) throws Exception {

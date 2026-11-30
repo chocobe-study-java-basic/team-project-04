@@ -100,4 +100,15 @@ public class NotificationStore {
                 SELECT COALESCE(MAX(notification_id), 0) FROM notification WHERE user_id = ?
                 """, Long.class, memberId);
     }
+
+    public List<NotificationRecipient> findRecipientsForEvent(long eventId) {
+        return jdbc.query("""
+                SELECT user_id, notification_id FROM notification
+                WHERE place_change_event_id = ? ORDER BY notification_id
+                """, (row, rowNumber) -> new NotificationRecipient(row.getLong("user_id"),
+                row.getLong("notification_id")), eventId);
+    }
+
+    public record NotificationRecipient(long memberId, long notificationId) {
+    }
 }
