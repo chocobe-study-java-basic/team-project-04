@@ -2,8 +2,10 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import './lucian.css';
 import './account.css';
+import './auth-forms.css';
 
-export default function AccountFrame({ children }: { children: ReactNode }) {
+export default function AccountFrame({ children, compact = false }: { children: ReactNode; compact?: boolean }) {
+  if (compact) return <div className="outpick-auth min-h-screen"><header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6"><Link href="/" className="text-2xl font-extrabold tracking-tight text-[var(--ux-accent)]">OUTPICK</Link><Link href="/explore/" className="text-sm text-[var(--ux-ink-2)]">장소 둘러보기 ↗</Link></header><main className="mx-auto w-full max-w-[420px] px-5 pt-8 pb-16 sm:pt-14"><div className="ux">{children}</div></main></div>;
   return (
     <div className="account-page grid min-h-screen bg-[#f7f6f4] text-[#17212e] min-[851px]:grid-cols-[minmax(0,1.07fr)_minmax(390px,.93fr)]">
       <aside className="account-story relative flex min-h-[190px] flex-col justify-between gap-3 overflow-hidden
