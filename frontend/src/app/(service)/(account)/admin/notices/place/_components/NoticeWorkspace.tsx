@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
 import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,14 +18,12 @@ import NoticeForm from './NoticeForm';
 const statusLabel = { DRAFT: '초안', PUBLISHED: '공개', HIDDEN: '숨김' } satisfies Record<AdminNotice['publishStatus'], string>;
 const visibilityActionLabel = { DRAFT: '공개', PUBLISHED: '숨기기', HIDDEN: '재공개' } satisfies Record<AdminNotice['publishStatus'], string>;
 
-type Editor = { kind: 'new' } | { kind: 'edit'; notice: AdminNotice };
-
 function NoticeTable({ data, page, actionDisabled, changingNoticeId, onEdit, onVisibilityChange }: {
   data: AdminNoticePage;
   page: number;
   actionDisabled: boolean;
   changingNoticeId: number | undefined;
-  onEdit: (editor: Editor) => void;
+  onEdit: (notice: AdminNotice) => void;
   onVisibilityChange: (notice: AdminNotice) => void;
 }) {
   'use no memo';
@@ -72,7 +71,7 @@ function NoticeTable({ data, page, actionDisabled, changingNoticeId, onEdit, onV
         return (
           <div className="flex gap-2 whitespace-nowrap">
             <button type="button" aria-label={`${title} 수정`} className={placeSecondaryButton}
-              disabled={actionDisabled} onClick={() => onEdit({ kind: 'edit', notice })}>수정</button>
+              disabled={actionDisabled} onClick={() => onEdit(notice)}>수정</button>
             <button type="button" aria-label={`${title} ${action}`} className={placeSecondaryButton}
               disabled={actionDisabled} onClick={() => onVisibilityChange(notice)}>
               {changingNoticeId === notice.placeNoticeId ? '변경 중…' : action}
@@ -95,11 +94,15 @@ function NoticeTable({ data, page, actionDisabled, changingNoticeId, onEdit, onV
   return <DataTable table={table} label="장소별 공지 표" emptyMessage="등록된 공지가 없어요." />;
 }
 
-export default function NoticeWorkspace({ place }: { place: Pick<PlaceSummary, 'id' | 'name' | 'address'> }) {
+export default function NoticeWorkspace({ place, createHref, initialFeedback }: {
+  place: Pick<PlaceSummary, 'id' | 'name' | 'address'>;
+  createHref: string;
+  initialFeedback: string;
+}) {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
-  const [editor, setEditor] = useState<Editor | null>(null);
-  const [feedback, setFeedback] = useState('');
+  const [editor, setEditor] = useState<AdminNotice | null>(null);
+  const [feedback, setFeedback] = useState(initialFeedback);
   const list = useQuery(adminNoticeListQuery(place.id, page));
   const visibility = useMutation({
     mutationFn: ({ noticeId, visible }: { noticeId: number; visible: boolean }) =>
@@ -112,7 +115,7 @@ export default function NoticeWorkspace({ place }: { place: Pick<PlaceSummary, '
   const actionDisabled = editor !== null || visibility.isPending;
 
   const { mutate, reset } = visibility;
-  const openEditor = useCallback((next: Editor) => {
+  const openEditor = useCallback((next: AdminNotice) => {
     setFeedback('');
     reset();
     setEditor(next);
@@ -130,9 +133,9 @@ export default function NoticeWorkspace({ place }: { place: Pick<PlaceSummary, '
           <h2 className="text-xl font-bold break-words">{place.name || '이름 미확인'}</h2>
           {place.address ? <p className="mt-1 text-sm break-words text-slate-600">{place.address}</p> : null}
         </div>
-        <button type="button" className={placeSecondaryButton} disabled={actionDisabled} onClick={() => openEditor({ kind: 'new' })}>
-          공지 작성
-        </button>
+        {actionDisabled ? (
+          <button type="button" className={placeSecondaryButton} disabled>공지 작성</button>
+        ) : <Link href={createHref} className={placeSecondaryButton}>공지 작성</Link>}
       </div>
       {feedback ? <p role="status" className="mb-4 text-sm font-semibold text-emerald-700">{feedback}</p> : null}
       {visibility.isError ? (
@@ -164,13 +167,12 @@ export default function NoticeWorkspace({ place }: { place: Pick<PlaceSummary, '
         {editor ? (
           <NoticeForm
             placeId={place.id}
-            notice={editor.kind === 'edit' ? editor.notice : undefined}
+            notice={editor}
             onCancel={() => setEditor(null)}
             onSaved={published => {
-              if (editor.kind === 'new') setPage(0);
               setEditor(null);
               setFeedback(published ? '공지를 공개했어요.'
-                : editor.kind === 'new' || editor.notice.publishStatus === 'DRAFT'
+                : editor.publishStatus === 'DRAFT'
                   ? '공지 초안을 저장했어요.'
                   : '공지 변경사항을 저장했어요.');
             }}

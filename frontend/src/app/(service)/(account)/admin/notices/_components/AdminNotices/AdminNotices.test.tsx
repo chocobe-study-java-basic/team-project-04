@@ -12,6 +12,7 @@ import type { AdminNotice, AdminNoticeSource } from '@/domains/admin/types/admin
 import { server } from '../../../../../../../../tests/mocks/server';
 import NoticeListPage from '../../page';
 import NoticePage from '../../place/page';
+import NoticeCreatePage from '../../place/new/page';
 
 vi.mock('next/navigation', async importOriginal => ({
   ...await importOriginal<typeof import('next/navigation')>(),
@@ -24,8 +25,9 @@ function renderNoticePages(initialHref = '/admin/notices/') {
   function page(href: string) {
     const url = new URL(href, 'https://outpick.test');
     vi.mocked(useSearchParams).mockReturnValue(new ReadonlyURLSearchParams(url.searchParams));
-    const placePage = url.pathname.split('/').includes('place');
-    return <QueryClientProvider client={client}>{placePage ? <NoticePage /> : <NoticeListPage />}</QueryClientProvider>;
+    const segments = url.pathname.split('/');
+    const Page = segments.includes('new') ? NoticeCreatePage : segments.includes('place') ? NoticePage : NoticeListPage;
+    return <QueryClientProvider client={client}><Page /></QueryClientProvider>;
   }
   const { rerender } = render(page(initialHref));
   return {
@@ -39,8 +41,9 @@ function renderNoticePages(initialHref = '/admin/notices/') {
 }
 
 const push = vi.fn<(href: string) => void>();
+const replace = vi.fn<(href: string) => void>();
 vi.mocked(useRouter).mockReturnValue({
-  push, replace: vi.fn(), back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), prefetch: vi.fn(), bfcacheId: 'test',
+  push, replace, back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), prefetch: vi.fn(), bfcacheId: 'test',
 });
 
 const api = 'https://api.outpick.test/api/v1';
@@ -117,7 +120,16 @@ it('검색한 장소에 새 출처로 초안을 등록하고 기존 출처로 �
   follow(link);
   await screen.findByText('등록된 공지가 없어요.');
   expect(screen.queryByRole('searchbox')).toBeNull();
-  await user.click(screen.getByRole('button', { name: '공지 작성' }));
+  follow(screen.getByRole('link', { name: '공지 작성' }));
+  expect(screen.queryByRole('table', { name: '장소별 공지 표' })).toBeNull();
+  expect(await screen.findByText('눈마루 리조트')).toBeTruthy();
+  const targetHref = screen.getByRole('link', { name: '공지 목록으로' }).getAttribute('href');
+  await user.click(screen.getByRole('button', { name: '취소' }));
+  expect(replace).toHaveBeenLastCalledWith(expect.stringMatching(/^\/admin\/notices\/place\/\?id=9&query=/));
+  visit(replace.mock.lastCall?.[0] ?? '');
+  expect(await screen.findByRole('link', { name: '공지 작성' })).toBeTruthy();
+  expect(targetHref).toMatch(/^\/admin\/notices\/place\/?\?id=9&query=/);
+  follow(screen.getByRole('link', { name: '공지 작성' }));
 
   const createForm = within(screen.getByRole('form', { name: '새 공지 작성' }));
   expect(document.activeElement).toBe(createForm.getByRole('heading', { name: '새 공지 작성' }));
@@ -128,8 +140,10 @@ it('검색한 장소에 새 출처로 초안을 등록하고 기존 출처로 �
   fireEvent.change(createForm.getByLabelText('시작 시각'), { target: { value: '2026-11-23T09:00' } });
   await user.click(createForm.getByRole('button', { name: '초안 저장' }));
 
+  await vi.waitFor(() => expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('created=draft')));
+  visit(replace.mock.lastCall?.[0] ?? '');
   await screen.findByText('공지 초안을 저장했어요.');
-  const edit = screen.getByRole('button', { name: '휴무 안내 수정' });
+  const edit = await screen.findByRole('button', { name: '휴무 안내 수정' });
   expect(posted).toEqual(createPayload);
   const list = within(screen.getByRole('region', { name: '공지 목록' }));
   const table = within(list.getByRole('table', { name: '장소별 공지 표' }));
@@ -202,20 +216,22 @@ it('즉시 공개 재시도에 요청 ID를 재사용하고 같은 공지를 숨
     })
   );
   const user = userEvent.setup();
-  renderNoticePages('/admin/notices/place/?id=9');
-  await user.click(await screen.findByRole('button', { name: '공지 작성' }));
+  const { visit } = renderNoticePages('/admin/notices/place/new/?id=9');
 
-  const form = within(screen.getByRole('form', { name: '새 공지 작성' }));
+  const form = within(await screen.findByRole('form', { name: '새 공지 작성' }));
   await user.type(form.getByRole('textbox', { name: '제목' }), '운영시간 안내');
   await user.type(form.getByRole('textbox', { name: '본문' }), '오늘은 9시에 엽니다.');
   await user.click(form.getByRole('radio', { name: '기존 출처' }));
   await user.selectOptions(await form.findByRole('combobox', { name: '연결할 출처' }), '51');
   await user.click(form.getByRole('button', { name: '저장 후 공개' }));
   await form.findByRole('alert');
+  expect(form.getByRole('textbox', { name: '제목' })).toHaveProperty('value', '운영시간 안내');
   await user.click(form.getByRole('button', { name: '저장 후 공개' }));
 
+  await vi.waitFor(() => expect(replace).toHaveBeenLastCalledWith('/admin/notices/place/?id=9&created=published'));
+  visit(replace.mock.lastCall?.[0] ?? '');
   await screen.findByText('공지를 공개했어요.');
-  await user.click(screen.getByRole('button', { name: '운영시간 안내 숨기기' }));
+  await user.click(await screen.findByRole('button', { name: '운영시간 안내 숨기기' }));
   await screen.findByText('공지를 숨겼어요.');
   await user.click(screen.getByRole('button', { name: '운영시간 안내 재공개' }));
   await screen.findByText('공지를 공개했어요.');
