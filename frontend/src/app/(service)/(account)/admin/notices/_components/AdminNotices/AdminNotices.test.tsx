@@ -92,6 +92,12 @@ it('검색한 장소에 새 출처로 초안을 등록하고 기존 출처로 �
   const edit = screen.getByRole('button', { name: '휴무 안내 수정' });
   expect(posted).toEqual(createPayload);
   const list = within(screen.getByRole('region', { name: '공지 목록' }));
+  const table = within(list.getByRole('table', { name: '장소별 공지 표' }));
+  expect(table.getByRole('columnheader', { name: '공개 상태' })).toBeTruthy();
+  expect(table.getByRole('cell', { name: '초안' })).toBeTruthy();
+  const details = table.getByText(createPayload.title).closest('details');
+  await user.click(table.getByText(createPayload.title));
+  expect(details?.open).toBe(true);
   expect(list.getByText(createPayload.source.url)).toBeTruthy();
   expect(list.getByText('2026-11-22')).toBeTruthy();
   await user.click(edit);
@@ -105,7 +111,7 @@ it('검색한 장소에 새 출처로 초안을 등록하고 기존 출처로 �
   await user.selectOptions(source, '51');
   await user.click(editForm.getByRole('button', { name: '초안 저장' }));
 
-  expect(await list.findByRole('heading', { name: '수정한 휴무 안내' })).toBeTruthy();
+  expect(await list.findByText('수정한 휴무 안내')).toBeTruthy();
   expect(list.getByText(existingSource.url ?? '')).toBeTruthy();
   expect(patched).toEqual({ ...noticeFields, title: '수정한 휴무 안내', sourceRecordId: 51 });
 });
@@ -175,4 +181,37 @@ it('즉시 공개 재시도에 요청 ID를 재사용하고 같은 공지를 숨
   await user.click(screen.getByRole('button', { name: '운영시간 안내 재공개' }));
   await screen.findByText('공지를 공개했어요.');
   expect(screen.getByRole('button', { name: '운영시간 안내 숨기기' })).toBeTruthy();
+});
+
+it('공지 표를 다음 페이지로 넘긴 뒤 장소를 바꾸면 새 장소의 첫 페이지를 표시한다', async () => {
+  const otherPlace = { ...place, id: 10, name: '바다 전망대' };
+  const notice: AdminNotice = {
+    placeNoticeId: 7, title: '첫 페이지 공지', content: null, validFrom: null, validUntil: null,
+    publishStatus: 'PUBLISHED', source: existingSource,
+  };
+  server.use(
+    http.get(`${api}/places`, () => HttpResponse.json({ items: [place, otherPlace], totalElements: 2, page: 0, size: 8 })),
+    http.get(`${api}/admin/places/9/notices`, ({ request }) => {
+      const page = Number(new URL(request.url).searchParams.get('page'));
+      const items = page === 0 ? [notice] : [{ ...notice, placeNoticeId: 8, title: '두 번째 페이지 공지' }];
+      return HttpResponse.json({ items, page, size: 20, totalElements: 21 });
+    }),
+    http.get(`${api}/admin/places/10/notices`, ({ request }) => {
+      expect(new URL(request.url).searchParams.get('page')).toBe('0');
+      return HttpResponse.json({
+        items: [{ ...notice, placeNoticeId: 9, title: '바다 전망대 공지' }], page: 0, size: 20, totalElements: 1,
+      });
+    })
+  );
+  const user = userEvent.setup();
+  render(<QueryClientProvider client={createQueryClient()}><AdminNotices /></QueryClientProvider>);
+
+  await user.click(await screen.findByRole('button', { name: /눈마루 리조트/ }));
+  await screen.findByText('첫 페이지 공지');
+  await user.click(within(screen.getByRole('navigation', { name: '공지 목록 페이지' })).getByRole('button', { name: '다음' }));
+  await screen.findByText('두 번째 페이지 공지');
+  await user.click(screen.getByRole('button', { name: /바다 전망대/ }));
+  const table = within(await screen.findByRole('table', { name: '장소별 공지 표' }));
+  expect(table.getByText('바다 전망대 공지')).toBeTruthy();
+  expect(table.queryByText('두 번째 페이지 공지')).toBeNull();
 });

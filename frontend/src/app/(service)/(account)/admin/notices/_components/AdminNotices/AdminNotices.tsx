@@ -1,13 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { changeNoticeVisibility } from '@/domains/admin/api/adminNoticeApi';
 import { adminNoticeListQuery, noticePlaceSearchQuery, refreshNoticeQueries } from '@/domains/admin/queries/adminNoticeQueries';
-import type { AdminNotice } from '@/domains/admin/types/adminNotice.type';
+import type { AdminNotice, AdminNoticePage } from '@/domains/admin/types/adminNotice.type';
 import type { PlaceSummary } from '@/domains/place/types/placeApi.type';
+import DataTable from '@/shared/components/DataTable';
+import StatusBadge from '@/shared/components/StatusBadge';
 import { ApiError } from '@/shared/lib/http/apiError';
 import NoticeForm from './NoticeForm';
 
@@ -41,6 +44,82 @@ function Pagination({ label, page, size, total, onPageChange }: {
   );
 }
 
+function NoticeTable({ data, page, actionDisabled, changingNoticeId, onEdit, onVisibilityChange }: {
+  data: AdminNoticePage;
+  page: number;
+  actionDisabled: boolean;
+  changingNoticeId: number | undefined;
+  onEdit: (editor: Editor) => void;
+  onVisibilityChange: (notice: AdminNotice) => void;
+}) {
+  'use no memo';
+
+  const columns = useMemo<ColumnDef<AdminNotice>[]>(() => [
+    {
+      accessorKey: 'title',
+      header: '제목',
+      cell: ({ row: { original: notice } }) => (
+        <details className="min-w-40">
+          <summary className="cursor-pointer font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-indigo-600">
+            {notice.title || '제목 없음'}
+          </summary>
+          {notice.content && <p className="mt-2 whitespace-pre-wrap wrap-anywhere">{notice.content}</p>}
+          <dl className="mt-3 space-y-1 text-slate-600">
+            <div><dt className="font-semibold">출처</dt><dd className="wrap-anywhere">{notice.source.url || 'URL 미등록'}</dd></div>
+            <div><dt className="font-semibold">확인일</dt><dd>{notice.source.verifiedAt?.slice(0, 10) ?? '미확인'}</dd></div>
+          </dl>
+        </details>
+      ),
+    },
+    {
+      id: 'validity',
+      header: '유효기간',
+      cell: ({ row: { original: notice } }) => (
+        <div className="space-y-1 whitespace-nowrap">
+          <p>{notice.validFrom ? <>시작 <time dateTime={notice.validFrom}>{notice.validFrom.replace('T', ' ')}</time></> : '시작 제한 없음'}</p>
+          <p>{notice.validUntil ? <>종료 <time dateTime={notice.validUntil}>{notice.validUntil.replace('T', ' ')}</time></> : '종료 제한 없음'}</p>
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'publishStatus',
+      header: '공개 상태',
+      cell: ({ row: { original: { publishStatus } } }) => (
+        <StatusBadge tone={publishStatus === 'PUBLISHED' ? 'success' : 'neutral'}>{statusLabel[publishStatus]}</StatusBadge>
+      ),
+    },
+    {
+      id: 'actions',
+      header: '관리',
+      cell: ({ row: { original: notice } }) => {
+        const title = notice.title || '제목 없음';
+        const action = visibilityActionLabel[notice.publishStatus];
+        return (
+          <div className="flex gap-2 whitespace-nowrap">
+            <button type="button" aria-label={`${title} 수정`} className={secondaryButton}
+              disabled={actionDisabled} onClick={() => onEdit({ kind: 'edit', notice })}>수정</button>
+            <button type="button" aria-label={`${title} ${action}`} className={secondaryButton}
+              disabled={actionDisabled} onClick={() => onVisibilityChange(notice)}>
+              {changingNoticeId === notice.placeNoticeId ? '변경 중…' : action}
+            </button>
+          </div>
+        );
+      },
+    },
+  ], [actionDisabled, changingNoticeId, onEdit, onVisibilityChange]);
+  const table = useReactTable({
+    columns,
+    data: data.items,
+    getRowId: notice => String(notice.placeNoticeId),
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    rowCount: data.totalElements,
+    state: { pagination: { pageIndex: page, pageSize: data.size } },
+  });
+
+  return <DataTable table={table} label="장소별 공지 표" emptyMessage="등록된 공지가 없어요." />;
+}
+
 function NoticeWorkspace({ place }: { place: PlaceSummary }) {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
@@ -57,16 +136,17 @@ function NoticeWorkspace({ place }: { place: PlaceSummary }) {
   });
   const actionDisabled = editor !== null || visibility.isPending;
 
-  function openEditor(next: Editor) {
+  const { mutate, reset } = visibility;
+  const openEditor = useCallback((next: Editor) => {
     setFeedback('');
-    visibility.reset();
+    reset();
     setEditor(next);
-  }
+  }, [reset]);
 
-  function changeVisibility(notice: AdminNotice) {
+  const changeVisibility = useCallback((notice: AdminNotice) => {
     setFeedback('');
-    visibility.mutate({ noticeId: notice.placeNoticeId, visible: notice.publishStatus !== 'PUBLISHED' });
-  }
+    mutate({ noticeId: notice.placeNoticeId, visible: notice.publishStatus !== 'PUBLISHED' });
+  }, [mutate]);
 
   return (
     <section aria-label="선택한 장소의 공지" className="mt-6">
@@ -85,7 +165,7 @@ function NoticeWorkspace({ place }: { place: PlaceSummary }) {
           {visibility.error instanceof ApiError ? visibility.error.message : '공지 공개 상태를 변경하지 못했어요.'}
         </p>
       ) : null}
-      <div className={editor ? 'grid items-start gap-4 xl:grid-cols-2' : 'grid gap-4'}>
+      <div className="grid gap-4">
         <section aria-label="공지 목록" className={`${panel} min-w-0`}>
           <h3 className="text-base font-bold">공지 목록</h3>
           {list.isPending ? <p role="status" className="mt-3 text-sm text-slate-600">공지를 불러오고 있어요.</p> : null}
@@ -97,49 +177,11 @@ function NoticeWorkspace({ place }: { place: PlaceSummary }) {
           ) : null}
           {list.data ? (
             <>
-              {list.data.items.length === 0 ? <p className="mt-3 text-sm text-slate-600">등록된 공지가 없어요.</p> : null}
-              <ul className="divide-y divide-slate-200">
-                {list.data.items.map(notice => (
-                  <li key={notice.placeNoticeId} className="py-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="min-w-0 font-semibold break-words">{notice.title || '제목 없음'}</h4>
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                        {statusLabel[notice.publishStatus]}
-                      </span>
-                    </div>
-                    {notice.content ? <p className="mt-2 text-sm whitespace-pre-wrap break-words text-slate-700">{notice.content}</p> : null}
-                    <dl className="mt-3 space-y-1 text-sm break-words text-slate-600">
-                      <div><dt className="inline font-semibold">유효기간 </dt><dd className="inline">
-                        {notice.validFrom?.replace('T', ' ') ?? '시작 제한 없음'} ~ {notice.validUntil?.replace('T', ' ') ?? '종료 제한 없음'}
-                      </dd></div>
-                      <div><dt className="inline font-semibold">출처 </dt><dd className="inline">{notice.source.url || 'URL 미등록'}</dd></div>
-                      <div><dt className="inline font-semibold">확인일 </dt><dd className="inline">{notice.source.verifiedAt?.slice(0, 10) ?? '미확인'}</dd></div>
-                    </dl>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        aria-label={`${notice.title || '제목 없음'} 수정`}
-                        className={secondaryButton}
-                        disabled={actionDisabled}
-                        onClick={() => openEditor({ kind: 'edit', notice })}
-                      >
-                        수정
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`${notice.title || '제목 없음'} ${visibilityActionLabel[notice.publishStatus]}`}
-                        className={secondaryButton}
-                        disabled={actionDisabled}
-                        onClick={() => changeVisibility(notice)}
-                      >
-                        {visibility.isPending && visibility.variables.noticeId === notice.placeNoticeId
-                          ? '변경 중…'
-                          : visibilityActionLabel[notice.publishStatus]}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <div className="mt-3">
+                <NoticeTable data={list.data} page={page} actionDisabled={actionDisabled}
+                  changingNoticeId={visibility.isPending ? visibility.variables.noticeId : undefined}
+                  onEdit={openEditor} onVisibilityChange={changeVisibility} />
+              </div>
               <Pagination label="공지 목록 페이지" page={page} size={list.data.size} total={list.data.totalElements} onPageChange={setPage} />
             </>
           ) : null}
