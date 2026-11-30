@@ -14,7 +14,6 @@ import com.outpick.domain.place.dto.AdminPlaceNoticeResponse;
 import com.outpick.domain.place.dto.AdminPlacePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceRequest;
 import com.outpick.domain.place.dto.AdminPlaceResponse;
-import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
 import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.entity.Place;
 import com.outpick.domain.place.entity.PlaceChangeEvent;

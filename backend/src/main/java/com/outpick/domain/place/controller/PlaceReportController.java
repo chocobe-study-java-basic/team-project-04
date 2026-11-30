@@ -1,6 +1,6 @@
 package com.outpick.domain.place.controller;
 
-import com.outpick.domain.member.security.MemberSessionPrincipal;
+import com.outpick.domain.member.security.MemberPrincipal;
 import com.outpick.domain.place.dto.PlaceReportResponse;
 import com.outpick.domain.place.service.PlaceReportService;
 import jakarta.validation.Valid;
@@ -21,20 +21,20 @@ public class PlaceReportController {
 
     @PostMapping("/places/{placeId}/reports")
     @ResponseStatus(HttpStatus.CREATED)
-    public PlaceReportResponse create(@AuthenticationPrincipal MemberSessionPrincipal member,
+    public PlaceReportResponse create(@AuthenticationPrincipal MemberPrincipal member,
                                       @PathVariable @Positive long placeId, @Valid @RequestBody CreateRequest request) {
         return reports.create(member.memberId(), placeId, request.reason());
     }
 
     @GetMapping("/members/me/place-reports")
-    public PlaceReportResponse.Page list(@AuthenticationPrincipal MemberSessionPrincipal member,
+    public PlaceReportResponse.Page list(@AuthenticationPrincipal MemberPrincipal member,
                                          @RequestParam(defaultValue = "0") @Min(0) @Max(1_000_000) int page,
                                          @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
         return reports.list(member.memberId(), page, size);
     }
 
     @GetMapping("/members/me/place-reports/{reportId}")
-    public PlaceReportResponse detail(@AuthenticationPrincipal MemberSessionPrincipal member,
+    public PlaceReportResponse detail(@AuthenticationPrincipal MemberPrincipal member,
                                       @PathVariable @Positive long reportId) {
         return reports.detail(member.memberId(), reportId);
     }

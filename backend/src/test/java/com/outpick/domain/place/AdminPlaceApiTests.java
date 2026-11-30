@@ -91,6 +91,8 @@ class AdminPlaceApiTests {
     @Test
     @DisplayName("스노클링 입수 미확인 후보는 운영자에게만 검수 대기로 표시한다")
     void snorkelingCandidatesAreAdminOnly() throws Exception {
+        long existingCandidateCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM place_import_candidate WHERE category_name='스노클링'", Long.class);
         jdbc.update("""
                 INSERT INTO place_import_candidate(candidate_id, category_name, facility_name,
                     review_status, recommendable, raw_evidence)
@@ -99,12 +101,27 @@ class AdminPlaceApiTests {
         mvc.perform(get("/api/v1/admin/place-candidates/snorkeling"))
                 .andExpect(status().isUnauthorized());
         var admin = login("admin@example.com", "12341234");
-        mvc.perform(get("/api/v1/admin/place-candidates/snorkeling").cookie(admin.cookies()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.items[0].facilityName").value("검수 대기 해변"))
-                .andExpect(jsonPath("$.items[0].reviewStatus").value("PENDING"))
-                .andExpect(jsonPath("$.items[0].recommendable").value(false));
+        boolean candidateFound = false;
+        for (int page = 0; page * 50 < existingCandidateCount + 1; page++) {
+            var response = mvc.perform(get("/api/v1/admin/place-candidates/snorkeling").cookie(admin.cookies())
+                            .param("page", String.valueOf(page)).param("size", "50"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalElements").value(existingCandidateCount + 1))
+                    .andReturn().getResponse().getContentAsString();
+            List<String> candidateIds = JsonPath.read(response, "$.items[*].candidateId");
+            int itemIndex = candidateIds.indexOf("snorkeling-admin-test");
+            if (itemIndex >= 0) {
+                assertThat(JsonPath.<String>read(response, "$.items[" + itemIndex + "].facilityName"))
+                        .isEqualTo("검수 대기 해변");
+                assertThat(JsonPath.<String>read(response, "$.items[" + itemIndex + "].reviewStatus"))
+                        .isEqualTo("PENDING");
+                assertThat(JsonPath.<Boolean>read(response, "$.items[" + itemIndex + "].recommendable"))
+                        .isFalse();
+                candidateFound = true;
+                break;
+            }
+        }
+        assertThat(candidateFound).isTrue();
     }
 
     @Test
@@ -233,7 +250,7 @@ class AdminPlaceApiTests {
         var type = activityType("스키");
         var admin = login("admin@example.com", "12341234");
 
-        var created = mvc.perform(post("/api/v1/admin/places").session(admin.session())
+        var created = mvc.perform(post("/api/v1/admin/places").cookie(admin.cookies())
                         .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"regionId":%d,"name":"종목 등록 장소","address":"테스트 주소",
@@ -245,7 +262,7 @@ class AdminPlaceApiTests {
 
         entityManager.flush();
         entityManager.clear();
-        mvc.perform(get("/api/v1/admin/places/{id}", placeId).session(admin.session()))
+        mvc.perform(get("/api/v1/admin/places/{id}", placeId).cookie(admin.cookies()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.activities[0].activityTypeId").value(type.getId()))
                 .andExpect(jsonPath("$.activities[0].environmentType").value("OUTDOOR"))
@@ -261,7 +278,7 @@ class AdminPlaceApiTests {
         TestTransaction.end();
 
         try {
-            mvc.perform(post("/api/v1/admin/places").session(admin.session())
+            mvc.perform(post("/api/v1/admin/places").cookie(admin.cookies())
                             .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"regionId":%d,"name":"등록 실패 장소","address":"테스트 주소",
@@ -270,7 +287,7 @@ class AdminPlaceApiTests {
                                     """.formatted(region.getId(), Long.MAX_VALUE)))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("PLACE_INVALID_ACTIVITY_TYPE"));
-            mvc.perform(get("/api/v1/admin/places").session(admin.session())
+            mvc.perform(get("/api/v1/admin/places").cookie(admin.cookies())
                             .param("query", "등록 실패 장소").param("page", "0"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
         } finally {
@@ -375,7 +392,7 @@ class AdminPlaceApiTests {
         var type = activityType("스키");
         var admin = login("admin@example.com", "12341234");
 
-        mvc.perform(get("/api/v1/admin/places/edit-options").session(admin.session()))
+        mvc.perform(get("/api/v1/admin/places/edit-options").cookie(admin.cookies()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.regions[?(@.id == %d)].name".formatted(district.getId())).value(contains("평창")))
                 .andExpect(jsonPath("$.regions[?(@.id == %d)].parentName".formatted(district.getId())).value(contains("강원")))
@@ -570,7 +587,7 @@ class AdminPlaceApiTests {
                 {"url":"https://example.com/corrected","verifiedFields":["homepage"],"verifiedOn":"2026-11-25"}
                 """;
 
-        mvc.perform(patch(path, place.getId(), editable.getId()).session(admin.session())
+        mvc.perform(patch(path, place.getId(), editable.getId()).cookie(admin.cookies())
                         .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON).content(corrected))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sources[0].sourceRecordId").value(editable.getId()))
@@ -580,21 +597,21 @@ class AdminPlaceApiTests {
                 .andExpect(jsonPath("$.sources[0].management").value("EDITABLE"))
                 .andExpect(jsonPath("$.sources[1].management").value("NOTICE_LINKED"))
                 .andExpect(jsonPath("$.sources[2].management").value("NOT_PLACE_VERIFICATION"));
-        mvc.perform(patch(path, place.getId(), linked.getId()).session(admin.session())
+        mvc.perform(patch(path, place.getId(), linked.getId()).cookie(admin.cookies())
                         .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON).content(corrected))
                 .andExpect(status().isConflict());
         for (var protectedSource : List.of(linked, imported)) {
-            mvc.perform(delete(path, place.getId(), protectedSource.getId()).session(admin.session())
+            mvc.perform(delete(path, place.getId(), protectedSource.getId()).cookie(admin.cookies())
                             .header(admin.header(), admin.token()))
                     .andExpect(status().isConflict());
         }
-        mvc.perform(delete(path, other.getId(), editable.getId()).session(admin.session())
+        mvc.perform(delete(path, other.getId(), editable.getId()).cookie(admin.cookies())
                         .header(admin.header(), admin.token()))
                 .andExpect(status().isNotFound());
-        mvc.perform(delete(path, published.getId(), publishedSource.getId()).session(admin.session())
+        mvc.perform(delete(path, published.getId(), publishedSource.getId()).cookie(admin.cookies())
                         .header(admin.header(), admin.token()))
                 .andExpect(status().isConflict());
-        mvc.perform(delete(path, place.getId(), editable.getId()).session(admin.session())
+        mvc.perform(delete(path, place.getId(), editable.getId()).cookie(admin.cookies())
                         .header(admin.header(), admin.token()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.sources.length()").value(2));
         entityManager.flush();
@@ -1031,12 +1048,8 @@ class AdminPlaceApiTests {
         String path = "/api/v1/places/" + place.getId() + "/reports";
         String mine = "/api/v1/members/me/place-reports";
 
-        var guestCsrf = mvc.perform(get("/api/v1/auth/csrf")).andReturn();
-        var guestToken = JsonPath.parse(guestCsrf.getResponse().getContentAsString());
-        mvc.perform(post(path).session((MockHttpSession) guestCsrf.getRequest().getSession(false))
-                        .header(guestToken.<String>read("$.headerName"), guestToken.<String>read("$.token"))
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"주소 오류\"}"))
-                .andExpect(status().isUnauthorized());
+        var guest = AuthTestClient.create(mvc);
+        mvc.perform(placeReportRequest(path, guest, "주소 오류")).andExpect(status().isUnauthorized());
         mvc.perform(get(mine)).andExpect(status().isUnauthorized());
         mvc.perform(placeReportRequest(path, reporter, " ")).andExpect(status().isBadRequest());
         mvc.perform(placeReportRequest("/api/v1/places/" + draft.getId() + "/reports", reporter, "주소 오류"))
@@ -1050,15 +1063,15 @@ class AdminPlaceApiTests {
         entityManager.flush();
         entityManager.clear();
 
-        mvc.perform(get(mine).session(reporter.session()))
+        mvc.perform(get(mine).cookie(reporter.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.items[0].id").value(reportId));
-        mvc.perform(get(mine + "/{id}", reportId).session(reporter.session()))
+        mvc.perform(get(mine + "/{id}", reportId).cookie(reporter.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.placeId").value(place.getId()))
                 .andExpect(jsonPath("$.status").value("PENDING"));
-        mvc.perform(get(mine).session(other.session()))
+        mvc.perform(get(mine).cookie(other.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
-        mvc.perform(get(mine + "/{id}", reportId).session(other.session())).andExpect(status().isNotFound());
+        mvc.perform(get(mine + "/{id}", reportId).cookie(other.cookies())).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/places/{id}", place.getId()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("제보 대상 장소"));
     }
@@ -1066,6 +1079,8 @@ class AdminPlaceApiTests {
     @Test
     @DisplayName("운영자는 제보를 반영하거나 반려하고 회원은 처리 결과와 사유를 확인한다")
     void adminResolvesPlaceReports() throws Exception {
+        long existingPendingReports = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM correction_request WHERE process_status='PENDING'", Long.class);
         var place = publishedPlace("변경 전 장소");
         var user = signupAndLoginForPlaceReport("resolution-reporter@example.com");
         var admin = login("admin@example.com", "12341234");
@@ -1083,12 +1098,12 @@ class AdminPlaceApiTests {
                 {"result":"REJECTED","reason":"현재 주소가 맞습니다"}
                 """;
 
-        mvc.perform(get(path).session(user.session())).andExpect(status().isForbidden());
-        mvc.perform(get(path + "/" + first).session(user.session())).andExpect(status().isForbidden());
+        mvc.perform(get(path).cookie(user.cookies())).andExpect(status().isForbidden());
+        mvc.perform(get(path + "/" + first).cookie(user.cookies())).andExpect(status().isForbidden());
         mvc.perform(resolvePlaceReport(first, user, approve)).andExpect(status().isForbidden());
-        mvc.perform(get(path).session(admin.session()).param("status", "PENDING"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2));
-        mvc.perform(get(path + "/" + first).session(admin.session()))
+        mvc.perform(get(path).cookie(admin.cookies()).param("status", "PENDING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(existingPendingReports + 2));
+        mvc.perform(get(path + "/" + first).cookie(admin.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.report.reason").value("장소명 오류"));
         mvc.perform(resolvePlaceReport(first, admin, """
                 {"result":"APPROVED","reason":"확인","changes":{"name":" "}}
@@ -1101,14 +1116,14 @@ class AdminPlaceApiTests {
 
         entityManager.flush();
         entityManager.clear();
-        mvc.perform(get(path).session(admin.session()).param("status", "PENDING"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
-        mvc.perform(get(path + "/" + first).session(admin.session()))
+        mvc.perform(get(path).cookie(admin.cookies()).param("status", "PENDING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(existingPendingReports));
+        mvc.perform(get(path + "/" + first).cookie(admin.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.processorId").isNumber());
-        mvc.perform(get(mine + "/" + first).session(user.session()))
+        mvc.perform(get(mine + "/" + first).cookie(user.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"))
                 .andExpect(jsonPath("$.resolutionReason").value("공식 안내 확인"));
-        mvc.perform(get(mine + "/" + second).session(user.session()))
+        mvc.perform(get(mine + "/" + second).cookie(user.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"))
                 .andExpect(jsonPath("$.resolutionReason").value("현재 주소가 맞습니다"));
         mvc.perform(get("/api/v1/places/{id}", place.getId()))
@@ -1135,40 +1150,34 @@ class AdminPlaceApiTests {
             mvc.perform(resolvePlaceReport(reportId, admin, """
                     {"result":"APPROVED","reason":"수정 시도","changes":{"name":"강제로 저장 실패"}}
                     """)).andExpect(status().isInternalServerError());
-            mvc.perform(get("/api/v1/members/me/place-reports/{id}", reportId).session(user.session()))
+            mvc.perform(get("/api/v1/members/me/place-reports/{id}", reportId).cookie(user.cookies()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
                     .andExpect(jsonPath("$.resolutionReason").isEmpty());
             mvc.perform(get("/api/v1/places/{id}", place.getId()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("반영 실패 검증 장소"));
         } finally {
             jdbc.execute("ALTER TABLE place DROP CHECK ck_test_place_report_rollback");
+            jdbc.update("DELETE FROM place_activity WHERE place_id = ?", place.getId());
             jdbc.update("DELETE FROM place WHERE place_id = ?", place.getId());
             jdbc.update("DELETE FROM region WHERE region_id = ?", place.getRegion().getId());
+            jdbc.update("DELETE FROM refresh_token WHERE user_id = (SELECT user_id FROM `user` WHERE email = ?)",
+                    "rollback-reporter@example.com");
             jdbc.update("DELETE FROM `user` WHERE email = ?", "rollback-reporter@example.com");
         }
     }
 
-    private MockHttpServletRequestBuilder resolvePlaceReport(Number id, Login login, String body) {
-        return patch("/api/v1/admin/place-reports/{id}/resolution", id).session(login.session())
+    private MockHttpServletRequestBuilder resolvePlaceReport(Number id, AuthTestClient login, String body) {
+        return patch("/api/v1/admin/place-reports/{id}/resolution", id).cookie(login.cookies())
                 .header(login.header(), login.token()).contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
-    private Login signupAndLoginForPlaceReport(String email) throws Exception {
-        var csrf = mvc.perform(get("/api/v1/auth/csrf")).andReturn();
-        var session = (MockHttpSession) csrf.getRequest().getSession(false);
-        var token = JsonPath.parse(csrf.getResponse().getContentAsString());
-        mvc.perform(post("/api/v1/auth/signup").session(session)
-                        .header(token.<String>read("$.headerName"), token.<String>read("$.token"))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"%s","password":"password123","nickname":"제보 회원"}
-                                """.formatted(email)))
-                .andExpect(status().isCreated());
+    private AuthTestClient signupAndLoginForPlaceReport(String email) throws Exception {
+        AuthTestClient.create(mvc).signup(email, "password123", "제보 회원");
         return login(email, "password123");
     }
 
-    private MockHttpServletRequestBuilder placeReportRequest(String path, Login login, String reason) {
-        return post(path).session(login.session()).header(login.header(), login.token())
+    private MockHttpServletRequestBuilder placeReportRequest(String path, AuthTestClient login, String reason) {
+        return post(path).cookie(login.cookies()).header(login.header(), login.token())
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"reason":"%s"}
                         """.formatted(reason));

@@ -1,4 +1,6 @@
-CREATE TABLE correction_request (
+-- V19 was independently used for this table and refresh_token on different branches.
+-- Existing deployments may already have correction_request from their earlier V19.
+CREATE TABLE IF NOT EXISTS correction_request (
     correction_request_id BIGINT NOT NULL AUTO_INCREMENT,
     place_id BIGINT NOT NULL,
     requester_id BIGINT NULL,

@@ -1,6 +1,6 @@
 package com.outpick.domain.place.controller;
 
-import com.outpick.domain.member.security.MemberSessionPrincipal;
+import com.outpick.domain.member.security.MemberPrincipal;
 import com.outpick.domain.place.dto.PlaceReportResolutionRequest;
 import com.outpick.domain.place.dto.PlaceReportResponse;
 import com.outpick.domain.place.entity.PlaceReport;
@@ -20,7 +20,7 @@ public class AdminPlaceReportController {
     private final PlaceReportService reports;
 
     @GetMapping
-    public PlaceReportResponse.Page list(@AuthenticationPrincipal MemberSessionPrincipal member,
+    public PlaceReportResponse.Page list(@AuthenticationPrincipal MemberPrincipal member,
                                          @RequestParam(required = false) PlaceReport.Status status,
                                          @RequestParam(defaultValue = "0") @Min(0) @Max(1_000_000) int page,
                                          @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
@@ -28,13 +28,13 @@ public class AdminPlaceReportController {
     }
 
     @GetMapping("/{reportId}")
-    public PlaceReportResponse.AdminDetail detail(@AuthenticationPrincipal MemberSessionPrincipal member,
+    public PlaceReportResponse.AdminDetail detail(@AuthenticationPrincipal MemberPrincipal member,
                                                  @PathVariable @Positive long reportId) {
         return reports.adminDetail(member.memberId(), reportId);
     }
 
     @PatchMapping("/{reportId}/resolution")
-    public PlaceReportResponse resolve(@AuthenticationPrincipal MemberSessionPrincipal member,
+    public PlaceReportResponse resolve(@AuthenticationPrincipal MemberPrincipal member,
                                        @PathVariable @Positive long reportId,
                                        @Valid @RequestBody PlaceReportResolutionRequest request) {
         return reports.resolve(member.memberId(), reportId, request);
