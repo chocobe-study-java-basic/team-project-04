@@ -69,21 +69,21 @@ describe('종목별 방문 정보',()=>{
 });
 
 it('성인 요금 자료는 성인과 금액으로 분리하고 빈 비고를 표시하지 않는다',()=>{
- render(<CategoryPlaceDetails activities={['아이스스케이팅']} items={[evidence('성인 요금 자료','15000원'),evidence('어린이 요금 자료','10000원')]}/>);
- const row=screen.getByRole('rowheader',{name:'성인'}).closest('tr')!;
- expect(within(row).getByRole('cell',{name:'15,000원'})).toBeTruthy();
- expect(screen.queryByText('비고')).toBeNull();
- expect(screen.queryByText('성인 요금 자료')).toBeNull();
+  render(<CategoryPlaceDetails activities={['아이스스케이팅']} items={[evidence('성인 요금 자료','15000원'),evidence('어린이 요금 자료','10000원')]}/>);
+  const row=screen.getByRole('rowheader',{name:'성인'}).closest('tr')!;
+  expect(within(row).getByRole('cell',{name:'15,000원'})).toBeTruthy();
+  expect(screen.queryByText('비고')).toBeNull();
+  expect(screen.queryByText('성인 요금 자료')).toBeNull();
 });
 it('차량 원본과 개별 요금이 중복되어도 인승별 한 행만 표시한다',()=>{
- render(<CategoryPlaceDetails activities={['레일바이크']} items={[evidence('정상 요금 조사 자료','unit: VEHICLE / 금액(원): 40000 / capacity: 2 · unit: VEHICLE / 금액(원): 56000 / capacity: 4'),evidence('2인승 요금','40000원'),evidence('4인승 요금','56000원')]}/>);
- expect(screen.queryByText(/unit:/)).toBeNull();
- expect(screen.getAllByText('40,000원')).toHaveLength(1);
- expect(screen.getAllByText('56,000원')).toHaveLength(1);
+  render(<CategoryPlaceDetails activities={['레일바이크']} items={[evidence('정상 요금 조사 자료','unit: VEHICLE / 금액(원): 40000 / capacity: 2 · unit: VEHICLE / 금액(원): 56000 / capacity: 4'),evidence('2인승 요금','40000원'),evidence('4인승 요금','56000원')]}/>);
+  expect(screen.queryByText(/unit:/)).toBeNull();
+  expect(screen.getAllByText('40,000원')).toHaveLength(1);
+  expect(screen.getAllByText('56,000원')).toHaveLength(1);
 });
 it('월별 운영시간을 나란히 비교하고 단독 출발시간도 회차별 행으로 표시한다',()=>{
- render(<CategoryPlaceDetails activities={['레일바이크']} items={[evidence('운영시간','11월~4월 09:00~17:30 - 5월~10월 09:00~18:30'),evidence('출발 시간','09:00 · 10:00 · 11:00')]}/>);
- expect(screen.getByRole('columnheader',{name:'11월~4월'})).toBeTruthy();
- expect(screen.getByRole('columnheader',{name:'5월~10월'})).toBeTruthy();
- expect(screen.getByRole('rowheader',{name:'3회차'})).toBeTruthy();
+  render(<CategoryPlaceDetails activities={['레일바이크']} items={[evidence('운영시간','11월~4월 09:00~17:30 - 5월~10월 09:00~18:30'),evidence('출발 시간','09:00 · 10:00 · 11:00')]}/>);
+  expect(screen.getByRole('columnheader',{name:'11월~4월'})).toBeTruthy();
+  expect(screen.getByRole('columnheader',{name:'5월~10월'})).toBeTruthy();
+  expect(screen.getByRole('rowheader',{name:'3회차'})).toBeTruthy();
 });
