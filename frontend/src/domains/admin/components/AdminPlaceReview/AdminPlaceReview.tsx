@@ -1,20 +1,20 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { FormEvent } from 'react';
+import { useMemo, type FormEvent } from 'react';
+import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { adminPlaceHref, adminPlaceStatuses, maxAdminPlacePage, readAdminPlaceStatus } from '../../navigation/adminPlaceRoutes';
 import { adminPlacesQuery } from '../../queries/adminPlacesQuery';
-import type { AdminPlaceFilters } from '../../types/adminPlace.type';
+import DataTable from '@/shared/components/DataTable';
+import type { AdminPlace, AdminPlaceFilters, AdminPlacePage } from '../../types/adminPlace.type';
+import AdminPlaceStatusBadge from './AdminPlaceStatusBadge';
 import { placeField, placePanel, placeSecondaryButton } from '../adminPlaceStyles';
 
 export default function AdminPlaceReview({ filters }: { filters: AdminPlaceFilters }) {
   const router = useRouter();
   const places = useQuery(adminPlacesQuery(filters));
   const result = places.data;
-  const hasNext = result !== undefined && result.page < maxAdminPlacePage
-    && (result.page + 1) * result.size < result.totalElements;
-
   function searchPlaces(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const query = new FormData(event.currentTarget).get('query');
@@ -53,48 +53,79 @@ export default function AdminPlaceReview({ filters }: { filters: AdminPlaceFilte
           </button>
         </div>
       )}
-      {places.isSuccess && result && (
-        <>
-          {result.items.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-600">
-              {filters.query || filters.status ? '조건에 맞는 장소가 없어요.' : '등록된 장소가 없어요.'}
-            </p>
-          ) : (
-            <ul className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {result.items.map(place => (
-                <li key={place.id} className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 text-sm wrap-anywhere">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="min-w-0 font-semibold">{place.name ?? '이름 없음'}</h3>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
-                      {adminPlaceStatuses.find(status => status.value === place.status)?.label}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600">#{place.id} · {place.address ?? '주소 없음'}</p>
-                  <Link href={adminPlaceHref(filters, place.id)} className={`${placeSecondaryButton} mt-auto self-start`}
-                    aria-label={`${place.name ?? `장소 #${place.id}`} 상세 보기`}>
-                    상세 보기
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          {(result.page > 0 || hasNext) && (
-            <nav aria-label="장소 목록 페이지" className="mt-4 flex flex-wrap items-center justify-between gap-2">
-              {result.page > 0 ? (
-                <Link className={placeSecondaryButton} href={adminPlaceHref({ ...filters, page: result.page - 1 })}>
-                  <ChevronLeft size={16} aria-hidden /> 이전
-                </Link>
-              ) : <span />}
-              <span className="text-sm text-slate-600" aria-current="page">{result.page + 1}페이지</span>
-              {hasNext ? (
-                <Link className={placeSecondaryButton} href={adminPlaceHref({ ...filters, page: result.page + 1 })}>
-                  다음 <ChevronRight size={16} aria-hidden />
-                </Link>
-              ) : <span />}
-            </nav>
-          )}
-        </>
-      )}
+      {places.isSuccess && result && <AdminPlaceTable result={result} filters={filters} />}
     </section>
+  );
+}
+
+function AdminPlaceTable({ result, filters }: { result: AdminPlacePage; filters: AdminPlaceFilters }) {
+  'use no memo';
+
+  const { query, status, page } = filters;
+  const columns = useMemo<ColumnDef<AdminPlace>[]>(() => [
+    {
+      accessorKey: 'name',
+      header: '장소명',
+      cell: ({ row }) => <span className="block min-w-24 font-semibold wrap-anywhere">{row.original.name ?? '이름 없음'}</span>,
+    },
+    {
+      accessorKey: 'regionName',
+      header: '지역',
+      cell: ({ row }) => <span className="block min-w-20 wrap-anywhere">{row.original.regionName ?? '지역 미확인'}</span>,
+    },
+    {
+      accessorKey: 'address',
+      header: '주소',
+      cell: ({ row }) => <span className="block min-w-32 wrap-anywhere">{row.original.address ?? '주소 없음'}</span>,
+    },
+    {
+      accessorKey: 'status',
+      header: '공개 상태',
+      cell: ({ row }) => <AdminPlaceStatusBadge status={row.original.status} />,
+    },
+    {
+      id: 'detail',
+      header: '관리',
+      cell: ({ row }) => (
+        <Link href={adminPlaceHref({ query, status, page }, row.original.id)}
+          className={`${placeSecondaryButton} whitespace-nowrap`}
+          aria-label={`${row.original.name ?? `장소 #${row.original.id}`} 상세 보기`}>
+          상세 보기
+        </Link>
+      ),
+    },
+  ], [query, status, page]);
+  const table = useReactTable({
+    columns,
+    data: result.items,
+    getRowId: place => String(place.id),
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    rowCount: result.totalElements,
+    state: { pagination: { pageIndex: result.page, pageSize: result.size } },
+  });
+  const hasPrevious = table.getCanPreviousPage();
+  const hasNext = result.page < maxAdminPlacePage && table.getCanNextPage();
+
+  return (
+    <div className="mt-4">
+      <DataTable table={table} label="장소 목록"
+        emptyMessage={query || status ? '조건에 맞는 장소가 없어요.' : '등록된 장소가 없어요.'} />
+      {(hasPrevious || hasNext) && (
+        <nav aria-label="장소 목록 페이지" className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          {hasPrevious ? (
+            <Link className={placeSecondaryButton} href={adminPlaceHref({ ...filters, page: result.page - 1 })}>
+              <ChevronLeft size={16} aria-hidden /> 이전
+            </Link>
+          ) : <span />}
+          <span className="text-sm text-slate-600" aria-current="page">{result.page + 1}페이지</span>
+          {hasNext ? (
+            <Link className={placeSecondaryButton} href={adminPlaceHref({ ...filters, page: result.page + 1 })}>
+              다음 <ChevronRight size={16} aria-hidden />
+            </Link>
+          ) : <span />}
+        </nav>
+      )}
+    </div>
   );
 }

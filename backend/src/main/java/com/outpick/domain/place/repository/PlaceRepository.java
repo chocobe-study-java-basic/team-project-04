@@ -4,6 +4,7 @@ import com.outpick.domain.place.entity.Place;
 import com.outpick.domain.place.entity.PlacePublishStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -14,9 +15,11 @@ import java.util.Optional;
 public interface PlaceRepository extends JpaRepository<Place, Long> {
     boolean existsByIdAndPublishStatus(long id, PlacePublishStatus publishStatus);
     long countByPublishStatus(PlacePublishStatus publishStatus);
+    @EntityGraph(attributePaths = "region")
     List<Place> findAllByOrderByIdDesc(Pageable pageable);
 
     /** 운영자 목록에 게시 상태와 장소명·별칭 검색 조건을 적용한 뒤 페이지를 조회합니다. */
+    @EntityGraph(attributePaths = "region")
     @Query("""
             select p from Place p
             where (:status is null or p.publishStatus = :status)

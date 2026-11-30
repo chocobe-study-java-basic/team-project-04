@@ -2,6 +2,7 @@ import type { PlaceDetailData, PlaceSummary } from '@/domains/place/types/placeA
 
 export type AdminPlace = Pick<PlaceSummary, 'id' | 'name' | 'address'> & {
   status: 'DRAFT' | 'PUBLISHED' | 'HIDDEN';
+  regionName?: string | null;
 };
 
 export type AdminPlacePage = {

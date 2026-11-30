@@ -96,7 +96,10 @@ it('전체 목록을 상태별로 좁히고 상세에서 돌아오면 검색어�
       : HttpResponse.json(capturedDetail))
   );
   const { user, follow } = renderPlaces();
-  await screen.findByRole('link', { name: '눈마루 비공개 장소 상세 보기' });
+  const table = within(await screen.findByRole('table', { name: '장소 목록' }));
+  expect(table.getByRole('columnheader', { name: '지역' })).toBeTruthy();
+  await table.findByRole('link', { name: '눈마루 비공개 장소 상세 보기' });
+  expect(table.getByRole('cell', { name: '비공개' })).toBeTruthy();
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '상태' }).value).toBe('');
   await user.selectOptions(screen.getByRole('combobox', { name: '상태' }), 'PUBLISHED');
   await screen.findByRole('link', { name: '눈마루 공개 장소 상세 보기' });

@@ -4,7 +4,7 @@ import { environmentLabel, seasonLabel } from '@/domains/place/api/placeApi';
 import { placeQueryKeys } from '@/domains/place/queries/placeQueryKeys';
 import { ApiError } from '@/shared/lib/http/apiError';
 import { changePlaceVisibility } from '../../api/adminApi';
-import { adminPlaceStatuses } from '../../navigation/adminPlaceRoutes';
+import AdminPlaceStatusBadge from './AdminPlaceStatusBadge';
 import { adminPlaceDetailQuery, adminPlacesKey } from '../../queries/adminPlacesQuery';
 import { adminSummaryQuery } from '../../queries/adminSummaryQuery';
 import type { AdminPlaceDetail as PlaceDetail } from '../../types/adminPlace.type';
@@ -92,7 +92,7 @@ export default function AdminPlaceDetail({ placeId, editHref }: { placeId: numbe
         <>
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm text-slate-700 [&_dd]:wrap-anywhere">
             <dt className="font-semibold">장소명</dt><dd>{place.name ?? '이름 없음'}</dd>
-            <dt className="font-semibold">상태</dt><dd>{adminPlaceStatuses.find(status => status.value === place.status)?.label}</dd>
+            <dt className="font-semibold">상태</dt><dd><AdminPlaceStatusBadge status={place.status} /></dd>
             <dt className="font-semibold">주소</dt><dd>{place.address ?? '주소 없음'}</dd>
             <dt className="font-semibold">지역</dt><dd>{place.regionName ?? '이름 없음'}</dd>
             <dt className="font-semibold">위도</dt><dd>{place.latitude ?? '미입력'}</dd>

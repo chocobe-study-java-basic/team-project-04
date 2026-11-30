@@ -296,7 +296,8 @@ class AdminPlaceApiTests {
                 .andExpect(jsonPath("$.size").value(20)).andExpect(jsonPath("$.totalElements").value(2))
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(second.getId()))
-                .andExpect(jsonPath("$.items[0].status").value("DRAFT"));
+                .andExpect(jsonPath("$.items[0].status").value("DRAFT"))
+                .andExpect(jsonPath("$.items[0].regionName").value("목록 테스트 지역"));
         mvc.perform(get("/api/v1/admin/places").param("status", "DRAFT").param("page", "1").param("size", "1")
                         .cookie(admin.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.page").value(1))
