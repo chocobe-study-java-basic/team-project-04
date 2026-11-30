@@ -94,7 +94,7 @@ describe('공통 사이드바', () => {
   it('장소 상세에서 장소 관리 메뉴를 강조한다', () => {
     vi.mocked(usePathname).mockReturnValue('/admin/places/detail/');
 
-    render(<AccountSidebar role="ADMIN" />);
+    render(<AccountSidebar member={{ id: 1, role: 'ADMIN' }} />);
 
     expect(screen.getByRole('link', { name: '장소 관리', current: 'location' })).toBeTruthy();
   });

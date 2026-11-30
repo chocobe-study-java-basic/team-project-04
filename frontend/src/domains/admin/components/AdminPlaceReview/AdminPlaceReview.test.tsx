@@ -158,7 +158,9 @@ it('장소 초안을 저장하면 목록을 갱신하고 종목과 출처가 비
   let created = false;
   let attempts = 0;
   server.use(
-    regions,
+    http.get(`${placesUrl}/edit-options`, () => HttpResponse.json({
+      regions: [{ id: 3, name: '강원특별자치도', parentName: null }], activities: [],
+    })),
     http.get(`${api}/auth/csrf`, () => HttpResponse.json({ headerName: 'X-CSRF-TOKEN', token: 'place-test-token' })),
     http.get(placesUrl, () => HttpResponse.json({ items: created ? [manualPlace] : [], page: 0, size: 20, totalElements: Number(created) })),
     http.post(placesUrl, async ({ request }) => {
@@ -211,6 +213,44 @@ it('스노클링 후보를 입수 미확인 검수 대기로 표시하고 공개
   expect(await review.findByText('검수 대기 해변')).toBeTruthy();
   expect(review.getByText('입수 미확인 · 검수 대기')).toBeTruthy();
   expect(review.getByText(/공개 추천에 표시되지 않습니다/)).toBeTruthy();
+});
+
+it('새 장소 등록 화면에서 추가한 종목의 실내외 구분과 시즌을 함께 저장한다', async () => {
+  const activity = {
+    placeActivityId: 2, activityTypeId: 5, activityTypeName: '스키', environmentType: 'OUTDOOR', seasons: ['WINTER'],
+  };
+  server.use(
+    http.get(`${placesUrl}/edit-options`, () => HttpResponse.json({
+      regions: [{ id: 3, name: '강원특별자치도', parentName: null }],
+      activities: [{ id: 5, name: '스키', categoryName: '겨울 스포츠' }],
+    })),
+    http.get(`${api}/auth/csrf`, () => HttpResponse.json({ headerName: 'X-CSRF-TOKEN', token: 'place-test-token' })),
+    http.post(placesUrl, async ({ request }) => {
+      expect(await request.json()).toMatchObject({
+        regionId: 3,
+        name: manualPlace.name,
+        activities: [{ activityTypeId: 5, environmentType: 'OUTDOOR', seasons: ['WINTER'] }],
+      });
+      return HttpResponse.json(manualPlace, { status: 201 });
+    }),
+    http.get(`${placesUrl}/10`, () => HttpResponse.json({ ...manualPlace, ...sharedDetail, activities: [activity] }))
+  );
+
+  const { user } = renderPlaces('/admin/places/new/');
+  const form = within(screen.getByRole('form', { name: '장소 초안 등록' }));
+  await form.findByRole('option', { name: '겨울 스포츠 · 스키' });
+  await user.selectOptions(form.getByRole('combobox', { name: '추가할 종목' }), '5');
+  await user.click(form.getByRole('button', { name: '종목 추가' }));
+  await user.selectOptions(form.getByRole('combobox', { name: '실내외 구분' }), 'OUTDOOR');
+  await user.click(form.getByRole('checkbox', { name: '겨울' }));
+  await user.type(form.getByRole('textbox', { name: '장소명' }), manualPlace.name ?? '');
+  await user.type(form.getByRole('textbox', { name: '주소' }), manualPlace.address ?? '');
+  await user.type(form.getByRole('spinbutton', { name: '위도' }), '37.5');
+  await user.type(form.getByRole('spinbutton', { name: '경도' }), '127.1');
+  await user.click(form.getByRole('button', { name: '초안 저장' }));
+  await screen.findByText('스키');
+  expect(screen.getByText('실외')).toBeTruthy();
+  expect(screen.getByText('겨울')).toBeTruthy();
 });
 
 it('초안을 편집할 때 하위 지역과 종목을 선택하고 입력을 유지한 채 저장을 다시 시도할 수 있다', async () => {

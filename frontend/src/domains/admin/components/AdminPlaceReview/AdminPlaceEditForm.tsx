@@ -1,27 +1,19 @@
 import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { environmentCodes, seasonCodes } from '@/domains/place/api/placeApi';
 import { ApiError } from '@/shared/lib/http/apiError';
 import { updatePlaceDraft } from '../../api/adminApi';
 import { adminPlaceDetailQuery, adminPlaceEditOptionsQuery, adminPlacesKey } from '../../queries/adminPlacesQuery';
 import type { AdminPlaceDetail, PlaceDraftUpdateInput } from '../../types/adminPlace.type';
-import { placeField, placeFieldLabel, placeSecondaryButton } from '../adminPlaceStyles';
+import { placeSecondaryButton } from '../adminPlaceStyles';
+import AdminPlaceActivityFields, { activityValues } from './AdminPlaceActivityFields';
+import type { EditableActivity } from './AdminPlaceActivityFields';
 import AdminPlaceBasicFields from './AdminPlaceBasicFields';
 import PlaceVerificationFields from './PlaceVerificationFieldsForm';
 import { readPlaceVerification } from './placeVerificationFields';
 
-const environments = { ...environmentCodes, '실내·실외': 'MIXED' };
-type EditableActivity = Omit<AdminPlaceDetail['activities'][number], 'placeActivityId'>;
-
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
-}
-
-function activityValues(activities: EditableActivity[]) {
-  return activities.map(({ activityTypeId, environmentType, seasons }) => ({
-    activityTypeId, environmentType, seasons: [...seasons].sort(),
-  }));
 }
 
 export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSaved }: {
@@ -34,7 +26,6 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
   const [place] = useState(initialPlace);
   const [regionId, setRegionId] = useState(String(place.regionId));
   const [activities, setActivities] = useState<EditableActivity[]>(place.activities);
-  const [activityToAdd, setActivityToAdd] = useState('');
   const [message, setMessage] = useState('');
   const [addingSource, setAddingSource] = useState(false);
   const sourceFieldsId = useId();
@@ -50,24 +41,9 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
     },
   });
   const regions = options.data?.regions ?? [];
-  const addable = (options.data?.activities ?? []).filter(option =>
-    !activities.some(activity => activity.activityTypeId === option.id));
   const error = save.error instanceof ApiError
     ? (save.error.details.kind === 'http' ? save.error.details.fieldErrors[0]?.message : undefined) ?? save.error.message
     : '초안을 저장하지 못했어요. 다시 시도해 주세요.';
-
-  function addActivity() {
-    const selected = addable.find(option => String(option.id) === activityToAdd);
-    if (!selected) return;
-    setActivities(current => [...current, {
-      activityTypeId: selected.id, activityTypeName: selected.name, environmentType: null, seasons: [],
-    }]);
-    setActivityToAdd('');
-  }
-
-  function changeActivity(id: number, fields: Partial<Pick<EditableActivity, 'environmentType' | 'seasons'>>) {
-    setActivities(current => current.map(activity => activity.activityTypeId === id ? { ...activity, ...fields } : activity));
-  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,51 +103,8 @@ export default function AdminPlaceEditForm({ place: initialPlace, onClose, onSav
       </div>}
       <fieldset disabled={save.isPending} className="min-w-0 space-y-4">
         <AdminPlaceBasicFields place={place} regions={regions} regionId={regionId} onRegionChange={setRegionId} />
-        <fieldset className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-4">
-          <legend className="text-sm font-bold">종목과 시즌</legend>
-          {activities.map(activity => (
-            <fieldset key={activity.activityTypeId} className="min-w-0 space-y-2 rounded-lg border border-slate-200 px-3 pb-3">
-              <legend className="px-1 text-sm font-semibold">{activity.activityTypeName || '이름 없음'}</legend>
-              <label className={placeFieldLabel}>
-                실내외 구분
-                <select className={placeField} value={activity.environmentType ?? ''}
-                  onChange={event => changeActivity(activity.activityTypeId, { environmentType: event.target.value || null })}>
-                  <option value="">미확인</option>
-                  {Object.entries(environments).map(([label, value]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-              <fieldset className="min-w-0">
-                <legend className="mb-1 text-sm text-slate-700">시즌</legend>
-                <div className="flex flex-wrap gap-x-3 gap-y-2">
-                  {Object.entries(seasonCodes).map(([label, code]) => (
-                    <label key={code} className="inline-flex items-center gap-1.5 text-sm">
-                      <input type="checkbox" checked={activity.seasons.includes(code)} onChange={event => {
-                        const seasons = event.target.checked ? [...activity.seasons, code] : activity.seasons.filter(season => season !== code);
-                        changeActivity(activity.activityTypeId, { seasons });
-                      }} />{label}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <button type="button" className={placeSecondaryButton}
-                onClick={() => setActivities(current => current.filter(item => item.activityTypeId !== activity.activityTypeId))}
-                aria-label={`${activity.activityTypeName || '종목'} 제거`}>제거</button>
-            </fieldset>
-          ))}
-          <div className="flex flex-wrap items-end gap-2">
-            <label className={`${placeFieldLabel} flex-1 basis-40`}>
-              추가할 종목
-              <select className={placeField} value={activityToAdd} onChange={event => setActivityToAdd(event.target.value)}
-                disabled={!addable.length}>
-                <option value="">종목 선택</option>
-                {addable.map(option => <option key={option.id} value={option.id}>
-                  {option.categoryName ? `${option.categoryName} · ${option.name}` : option.name}
-                </option>)}
-              </select>
-            </label>
-            <button type="button" className={placeSecondaryButton} onClick={addActivity} disabled={!activityToAdd}>종목 추가</button>
-          </div>
-        </fieldset>
+        <AdminPlaceActivityFields activities={activities} setActivities={setActivities}
+          options={options.data?.activities ?? []} />
         <fieldset className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-4">
           <legend className="text-sm font-bold">새 확인 출처 (선택)</legend>
           <button type="button" className={placeSecondaryButton} aria-expanded={addingSource} aria-controls={sourceFieldsId}

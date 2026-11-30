@@ -16,14 +16,13 @@ import org.hibernate.validator.constraints.URL;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
 public record AdminPlaceUpdateRequest(
         @Valid BasicInfo basicInfo,
-        List<@NotNull @Valid Activity> activities,
+        List<@NotNull @Valid AdminPlaceActivityRequest> activities,
         @Valid Source source
 ) {
     @Schema(hidden = true)
@@ -35,9 +34,7 @@ public record AdminPlaceUpdateRequest(
     @Schema(hidden = true)
     @AssertTrue(message = "같은 종목을 중복으로 등록할 수 없습니다.")
     public boolean isActivityListUnique() {
-        if (activities == null) return true;
-        var ids = new HashSet<Long>();
-        return activities.stream().allMatch(activity -> activity == null || ids.add(activity.activityTypeId()));
+        return AdminPlaceActivityRequest.hasUniqueTypes(activities);
     }
 
     public record BasicInfo(
@@ -60,18 +57,6 @@ public record AdminPlaceUpdateRequest(
 
         private static String normalize(String value) {
             return value == null || value.isBlank() ? null : value.strip();
-        }
-    }
-
-    public record Activity(
-            @NotNull @Positive Long activityTypeId,
-            @Pattern(regexp = "INDOOR|OUTDOOR|MIXED") String environmentType,
-            @NotNull List<@NotNull @Pattern(regexp = "SPRING|SUMMER|AUTUMN|WINTER") String> seasons
-    ) {
-        @Schema(hidden = true)
-        @AssertTrue(message = "한 종목에 같은 시즌을 중복으로 등록할 수 없습니다.")
-        public boolean isSeasonListUnique() {
-            return seasons == null || new HashSet<>(seasons).size() == seasons.size();
         }
     }
 

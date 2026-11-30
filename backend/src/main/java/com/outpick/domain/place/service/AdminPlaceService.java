@@ -2,6 +2,7 @@ package com.outpick.domain.place.service;
 
 import com.outpick.domain.member.entity.MemberRole;
 import com.outpick.domain.member.service.MemberService;
+import com.outpick.domain.place.dto.AdminPlaceActivityRequest;
 import com.outpick.domain.place.dto.AdminPlaceDetailResponse;
 import com.outpick.domain.place.dto.AdminPlaceCandidateResponse;
 import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
@@ -107,6 +108,7 @@ public class AdminPlaceService {
         return filters.getEditOptions();
     }
 
+    /** 새 장소와 선택한 종목·시즌을 한 트랜잭션에서 저장합니다. */
     @Transactional
     public AdminPlaceResponse createDraft(long memberId, AdminPlaceRequest request) {
         requireAdmin(memberId);
@@ -116,7 +118,11 @@ public class AdminPlaceService {
                 .address(request.address().trim()).introduce(request.description() == null ? null : request.description().trim())
                 .latitude(request.latitude()).longitude(request.longitude())
                 .publishStatus(PlacePublishStatus.DRAFT).build();
-        return AdminPlaceResponse.from(places.save(place));
+        places.save(place);
+        if (request.activities() != null && !request.activities().isEmpty()) {
+            replaceDraftActivities(place, request.activities());
+        }
+        return AdminPlaceResponse.from(place);
     }
 
     @Transactional
@@ -219,8 +225,8 @@ public class AdminPlaceService {
                 placeSources.isEmpty() ? Set.of() : notices.findReferencedSourceIds(placeId));
     }
 
-    private void replaceDraftActivities(Place place, List<AdminPlaceUpdateRequest.Activity> selected) {
-        var types = placeActivities.findTypes(selected.stream().map(AdminPlaceUpdateRequest.Activity::activityTypeId).toList());
+    private void replaceDraftActivities(Place place, List<AdminPlaceActivityRequest> selected) {
+        var types = placeActivities.findTypes(selected.stream().map(AdminPlaceActivityRequest::activityTypeId).toList());
         if (types.size() != selected.size()) {
             throw new BusinessException(PlaceErrorCode.PLACE_INVALID_ACTIVITY_TYPE.getErrorCode());
         }

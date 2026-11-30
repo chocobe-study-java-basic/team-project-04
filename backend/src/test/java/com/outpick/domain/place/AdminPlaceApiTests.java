@@ -227,6 +227,59 @@ class AdminPlaceApiTests {
     }
 
     @Test
+    @DisplayName("운영자는 새 장소 초안에 종목과 실내외 구분, 시즌을 함께 저장할 수 있다")
+    void adminCreatesDraftWithActivities() throws Exception {
+        var region = regions.save(Region.builder().name("종목 등록 지역").build());
+        var type = activityType("스키");
+        var admin = login("admin@example.com", "12341234");
+
+        var created = mvc.perform(post("/api/v1/admin/places").session(admin.session())
+                        .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"regionId":%d,"name":"종목 등록 장소","address":"테스트 주소",
+                                 "latitude":37.5,"longitude":127.1,
+                                 "activities":[{"activityTypeId":%d,"environmentType":"OUTDOOR","seasons":["WINTER"]}]}
+                                """.formatted(region.getId(), type.getId())))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("DRAFT")).andReturn();
+        Number placeId = JsonPath.parse(created.getResponse().getContentAsString()).read("$.id");
+
+        entityManager.flush();
+        entityManager.clear();
+        mvc.perform(get("/api/v1/admin/places/{id}", placeId).session(admin.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activities[0].activityTypeId").value(type.getId()))
+                .andExpect(jsonPath("$.activities[0].environmentType").value("OUTDOOR"))
+                .andExpect(jsonPath("$.activities[0].seasons").value(contains("WINTER")));
+    }
+
+    @Test
+    @DisplayName("등록 요청의 종목이 존재하지 않으면 새 장소도 저장하지 않는다")
+    void rollsBackDraftCreationWhenActivityTypeDoesNotExist() throws Exception {
+        var region = regions.save(Region.builder().name("등록 실패 테스트 지역").build());
+        var admin = login("admin@example.com", "12341234");
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+
+        try {
+            mvc.perform(post("/api/v1/admin/places").session(admin.session())
+                            .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"regionId":%d,"name":"등록 실패 장소","address":"테스트 주소",
+                                     "latitude":37.5,"longitude":127.1,
+                                     "activities":[{"activityTypeId":%d,"seasons":[]}]}
+                                    """.formatted(region.getId(), Long.MAX_VALUE)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("PLACE_INVALID_ACTIVITY_TYPE"));
+            mvc.perform(get("/api/v1/admin/places").session(admin.session())
+                            .param("query", "등록 실패 장소").param("page", "0"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        } finally {
+            jdbc.update("delete from place where region_id = ?", region.getId());
+            jdbc.update("delete from region where region_id = ?", region.getId());
+        }
+    }
+
+    @Test
     @DisplayName("운영자는 검수 전 장소를 ID 내림차순으로 조회하고 페이지를 이동할 수 있다")
     void adminPagesAndFiltersDraftPlaces() throws Exception {
         var region = regions.save(Region.builder().name("목록 테스트 지역").build());

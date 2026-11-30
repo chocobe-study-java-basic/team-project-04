@@ -36,6 +36,7 @@ export type PlaceDraftInput = {
   description: string;
   latitude: number;
   longitude: number;
+  activities?: PlaceDraftUpdateInput['activities'];
 };
 
 export type AdminPlaceEditOptions = {

@@ -4,20 +4,22 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createPlaceDraft } from '@/domains/admin/api/adminApi';
+import AdminPlaceActivityFields, { activityValues } from '@/domains/admin/components/AdminPlaceReview/AdminPlaceActivityFields';
+import type { EditableActivity } from '@/domains/admin/components/AdminPlaceReview/AdminPlaceActivityFields';
 import AdminPlaceBasicFields from '@/domains/admin/components/AdminPlaceReview/AdminPlaceBasicFields';
 import { placePanel, placeSecondaryButton } from '@/domains/admin/components/adminPlaceStyles';
 import { adminPlaceHref, readAdminPlaceFilters } from '@/domains/admin/navigation/adminPlaceRoutes';
-import { adminPlacesKey } from '@/domains/admin/queries/adminPlacesQuery';
+import { adminPlaceEditOptionsQuery, adminPlacesKey } from '@/domains/admin/queries/adminPlacesQuery';
 import { adminSummaryQuery } from '@/domains/admin/queries/adminSummaryQuery';
-import { usePlaceCatalog } from '@/domains/place/hooks/usePlaces';
 
 export default function NewAdminPlace() {
   const router = useRouter();
   const filters = readAdminPlaceFilters(useSearchParams());
   const queryClient = useQueryClient();
-  const catalog = usePlaceCatalog();
+  const options = useQuery(adminPlaceEditOptionsQuery);
+  const [activities, setActivities] = useState<EditableActivity[]>([]);
   const [selectedRegionId, setSelectedRegionId] = useState('');
   const draft = useMutation({
     mutationFn: createPlaceDraft,
@@ -27,7 +29,7 @@ export default function NewAdminPlace() {
       router.replace(adminPlaceHref(filters, place.id));
     },
   });
-  const regions = (catalog.data?.regions ?? []).map(region => ({ ...region, parentName: null }));
+  const regions = options.data?.regions ?? [];
   const regionId = regions.some(region => String(region.id) === selectedRegionId)
     ? selectedRegionId
     : String(regions[0]?.id ?? '');
@@ -44,17 +46,25 @@ export default function NewAdminPlace() {
       description: field('description'),
       latitude: Number(field('latitude')),
       longitude: Number(field('longitude')),
+      activities: activities.length > 0 ? activityValues(activities) : undefined,
     });
   }
 
   return (
     <form className={`${placePanel} space-y-4`} aria-labelledby="new-place-heading" onSubmit={submit}>
       <h1 id="new-place-heading" className="text-2xl font-extrabold tracking-tight">장소 초안 등록</h1>
-      {catalog.isPending && <p role="status" className="text-sm text-slate-600">지역을 불러오고 있어요.</p>}
-      {catalog.isError && <p role="alert" className="text-sm text-red-700">지역을 불러오지 못했어요.</p>}
-      {catalog.isSuccess && regions.length === 0 && <p className="text-sm text-slate-600">등록된 지역이 없어요.</p>}
-      <fieldset disabled={draft.isPending} className="min-w-0">
+      {options.isPending && <p role="status" className="text-sm text-slate-600">지역과 종목을 불러오고 있어요.</p>}
+      {options.isError && <div className="flex flex-wrap items-center gap-2">
+        <p role="alert" className="text-sm text-red-700">지역과 종목을 불러오지 못했어요.</p>
+        <button type="button" className={placeSecondaryButton} disabled={options.isFetching}
+          onClick={() => void options.refetch()}>다시 시도</button>
+      </div>}
+      {options.isSuccess && regions.length === 0 && <p className="text-sm text-slate-600">등록된 지역이 없어요.</p>}
+      <fieldset disabled={draft.isPending} className="min-w-0 space-y-4">
         <AdminPlaceBasicFields regions={regions} regionId={regionId} onRegionChange={setSelectedRegionId} />
+        <p className="text-sm text-slate-600">종목은 선택 사항이에요.</p>
+        <AdminPlaceActivityFields activities={activities} setActivities={setActivities}
+          options={options.data?.activities ?? []} />
       </fieldset>
       <p className="text-sm text-slate-600">좌표를 확인한 뒤 입력해 주세요. 장소는 초안으로 저장됩니다.</p>
       {draft.isError && <p role="alert" className="text-sm text-red-700">장소 초안을 저장하지 못했어요. 입력값을 확인한 뒤 다시 시도해 주세요.</p>}
