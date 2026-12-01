@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import NotificationStream from '@/domains/notification/components/NotificationStream/NotificationStream';
 import ServiceHeader from './_components/ServiceHeader';
 
 export default function ServiceLayout({ children }: { children: ReactNode }) {
@@ -8,6 +9,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
         md:has-[>.outpick-explorer]:min-h-0 md:has-[>.outpick-explorer]:grid-rows-[auto_minmax(0,1fr)]">
       <ServiceHeader />
       {children}
+      <NotificationStream />
     </div>
   );
 }
