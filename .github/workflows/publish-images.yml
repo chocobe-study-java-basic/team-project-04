@@ -1,10 +1,14 @@
-name: Publish GHCR images
+name: Publish and deploy OUTPICK
 
 on:
   push:
     branches: [main]
 
 permissions: {}
+
+concurrency:
+  group: outpick-ghcr-publication
+  queue: max
 
 jobs:
   check-ci:
@@ -75,12 +79,13 @@ jobs:
     if: needs.check-ci.outputs.version_change != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    concurrency:
-      group: outpick-ghcr-publication
-      queue: max
     permissions:
       contents: write
       packages: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      backend_digest: ${{ steps.images.outputs.backend_digest }}
+      frontend_digest: ${{ steps.images.outputs.frontend_digest }}
 
     steps:
       - name: Checkout the verified commit
@@ -125,6 +130,7 @@ jobs:
           echo "tag_exists=$tag_exists" >> "$GITHUB_OUTPUT"
 
       - name: Build and publish backend and frontend images
+        id: images
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -173,4 +179,118 @@ jobs:
             docker push "$image"
           done
 
+          backend_digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$backend_image")
+          frontend_digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$frontend_image")
+          digest_pattern='^sha256:[0-9a-f]{64}$'
+          if [[ ! "$backend_digest" =~ $digest_pattern || ! "$frontend_digest" =~ $digest_pattern ]]; then
+            echo '::error::GHCR did not return valid image digests.'
+            exit 1
+          fi
+
+          echo "backend_digest=$backend_digest" >> "$GITHUB_OUTPUT"
+          echo "frontend_digest=$frontend_digest" >> "$GITHUB_OUTPUT"
           printf 'Git tag: %s\nBackend: %s\nFrontend: %s\n' "$VERSION" "$backend_image" "$frontend_image"
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      SSM_DEPLOY_DOCUMENT_NAME: ${{ vars.SSM_DEPLOY_DOCUMENT_NAME }}
+
+    steps:
+      - name: Check production deployment variables
+        shell: bash
+        run: |
+          : "${AWS_DEPLOY_ROLE_ARN:?Set AWS_DEPLOY_ROLE_ARN in the production environment}"
+          : "${EC2_INSTANCE_ID:?Set EC2_INSTANCE_ID in the production environment}"
+          : "${SSM_DEPLOY_DOCUMENT_NAME:?Set SSM_DEPLOY_DOCUMENT_NAME in the production environment}"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: GitHubActions-OUTPICKDeploy-${{ github.run_id }}
+
+      - name: Deploy the published images through SSM
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+          BACKEND_DIGEST: ${{ needs.publish.outputs.backend_digest }}
+          FRONTEND_DIGEST: ${{ needs.publish.outputs.frontend_digest }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo '::error::main has advanced. Deploy the workflow run for the current main commit.'
+            exit 1
+          fi
+
+          parameters=$(jq -cn --arg version "$VERSION" --arg backend "$BACKEND_DIGEST" --arg frontend "$FRONTEND_DIGEST" \
+            '{ReleaseVersion:[$version], BackendDigest:[$backend], FrontendDigest:[$frontend]}')
+          command_id=$(aws ssm send-command \
+            --document-name "$SSM_DEPLOY_DOCUMENT_NAME" --instance-ids "$EC2_INSTANCE_ID" \
+            --parameters "$parameters" --timeout-seconds 120 --query 'Command.CommandId' --output text)
+          echo "SSM command ID for $VERSION: $command_id"
+
+          # 기본 AWS CLI waiter보다 길게 기다려 이미지 다운로드와 Flyway 기동 시간을 확보합니다.
+          deadline=$((SECONDS + 11 * 60))
+          while (( SECONDS < deadline )); do
+            if invocation=$(aws ssm get-command-invocation --command-id "$command_id" \
+              --instance-id "$EC2_INSTANCE_ID" --output json 2>&1); then
+              status=$(jq -r '.Status' <<< "$invocation")
+              case "$status" in
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *)
+                  jq '{Status, StatusDetails, Output: .StandardOutputContent, Error: .StandardErrorContent}' <<< "$invocation"
+                  if [[ "$status" == Success ]]; then exit 0; fi
+                  echo "::error::SSM deployment finished with $status."
+                  exit 1
+                  ;;
+              esac
+            elif [[ "$invocation" != *InvocationDoesNotExist* ]]; then
+              printf '%s\n' "$invocation" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "::error::Timed out waiting for SSM command $command_id. Check its status before rerunning."
+          exit 1
+
+      - name: Check the public HTTPS frontend
+        shell: bash
+        run: |
+          status=$(curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 \
+            --max-time 10 --output /dev/null --write-out '%{http_code}' https://outpick.chocobe.shop/)
+          if [[ "$status" != 200 ]]; then
+            echo "::error::The production frontend returned HTTP $status."
+            exit 1
+          fi
+          echo "The production frontend returned HTTP $status."
+
+  release:
+    needs: [publish, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.publish.outputs.version }}
+
+    steps:
+      - name: Publish the GitHub Release
+        shell: bash
+        run: |
+          if [[ "$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)" == false ]]; then
+            echo "GitHub Release $VERSION is already published."
+            exit 0
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
