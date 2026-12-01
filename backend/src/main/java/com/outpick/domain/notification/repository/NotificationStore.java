@@ -94,4 +94,30 @@ public class NotificationStore {
                 SELECT EXISTS(SELECT 1 FROM notification WHERE user_id = ? AND read_at IS NULL)
                 """, Boolean.class, memberId));
     }
+
+    public long findLatestNotificationId(long memberId) {
+        return jdbc.queryForObject("""
+                SELECT COALESCE(MAX(notification_id), 0) FROM notification WHERE user_id = ?
+                """, Long.class, memberId);
+    }
+
+    public List<Long> findNotificationIdsAfter(long memberId, long afterId, int limit) {
+        return jdbc.queryForList("""
+                SELECT notification_id FROM notification
+                WHERE user_id = ? AND notification_id > ?
+                ORDER BY notification_id
+                LIMIT ?
+                """, Long.class, memberId, afterId, limit);
+    }
+
+    public List<NotificationRecipient> findRecipientsForEvent(long eventId) {
+        return jdbc.query("""
+                SELECT user_id, notification_id FROM notification
+                WHERE place_change_event_id = ? ORDER BY notification_id
+                """, (row, rowNumber) -> new NotificationRecipient(row.getLong("user_id"),
+                row.getLong("notification_id")), eventId);
+    }
+
+    public record NotificationRecipient(long memberId, long notificationId) {
+    }
 }

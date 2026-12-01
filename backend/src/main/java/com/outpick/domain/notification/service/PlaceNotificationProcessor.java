@@ -6,6 +6,7 @@ import com.outpick.domain.place.entity.PlaceNotice;
 import com.outpick.domain.place.entity.PlacePublishStatus;
 import com.outpick.domain.place.repository.PlaceChangeEventRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,7 @@ public class PlaceNotificationProcessor {
     private final PlaceChangeEventRepository placeChangeEventRepository;
     private final NotificationStore notificationStore;
     private final Clock placeClock;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void process(long eventId) {
@@ -33,6 +35,7 @@ public class PlaceNotificationProcessor {
         notificationStore.insertForEligibleRecipients(eventId, event.getNotice().getPlace().getId(),
                 event.getEligibleAt(), now);
         event.complete(now);
+        eventPublisher.publishEvent(new NotificationStreamDispatch.NotificationsSaved(eventId));
     }
 
     private boolean isVisible(PlaceNotice notice, LocalDateTime now) {

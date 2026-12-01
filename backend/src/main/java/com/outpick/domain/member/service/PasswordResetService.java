@@ -5,6 +5,7 @@ import com.outpick.domain.member.entity.PasswordResetToken;
 import com.outpick.domain.member.exception.MemberErrorCode;
 import com.outpick.domain.member.repository.MemberRepository;
 import com.outpick.domain.member.repository.PasswordResetTokenRepository;
+import com.outpick.domain.member.security.MemberAuthenticationRevoked;
 import com.outpick.global.error.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -17,6 +18,7 @@ import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,15 +30,17 @@ public class PasswordResetService {
     private final PasswordResetTokenRepository tokens;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
     private final int maxRequestsPerHour;
 
     public PasswordResetService(MemberRepository members, PasswordResetTokenRepository tokens,
-                                PasswordEncoder passwordEncoder, Clock clock,
+                                PasswordEncoder passwordEncoder, Clock clock, ApplicationEventPublisher events,
                                 @Value("${app.password-reset.max-requests-per-hour:3}") int maxRequestsPerHour) {
         this.members = members;
         this.tokens = tokens;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock;
+        this.events = events;
         this.maxRequestsPerHour = maxRequestsPerHour;
     }
 
@@ -83,8 +87,11 @@ public class PasswordResetService {
         if (!request.newPassword().equals(request.newPasswordConfirmation())) {
             throw new BusinessException(MemberErrorCode.PASSWORD_CONFIRMATION_MISMATCH.getErrorCode());
         }
-        token.getMember().changePassword(passwordEncoder.encode(request.newPassword()));
+        var member = token.getMember();
+        var revoked = new MemberAuthenticationRevoked(member.getId(), member.getAuthVersion());
+        member.changePassword(passwordEncoder.encode(request.newPassword()));
         token.markUsed(now);
+        events.publishEvent(revoked);
     }
 
     private BusinessException invalidLink() {

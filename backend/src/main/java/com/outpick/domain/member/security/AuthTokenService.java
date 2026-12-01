@@ -22,6 +22,7 @@ import java.util.UUID;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpHeaders;
@@ -52,17 +53,20 @@ public class AuthTokenService {
     private final MemberRepository members;
     private final RefreshTokenRepository refreshTokens;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
     private final JwtEncoder encoder;
     private final JwtDecoder decoder;
     private final boolean secureCookie;
 
     public AuthTokenService(MemberRepository members, RefreshTokenRepository refreshTokens, Clock clock,
+                            ApplicationEventPublisher events,
                             Environment environment,
                             @Value("${app.auth.jwt-secret:}") String configuredSecret,
                             @Value("${app.auth.cookie-secure:false}") boolean secureCookie) {
         this.members = members;
         this.refreshTokens = refreshTokens;
         this.clock = clock;
+        this.events = events;
         this.secureCookie = secureCookie;
         if (configuredSecret.isBlank() && !environment.acceptsProfiles(Profiles.of("local", "test"))) {
             throw new IllegalArgumentException("AUTH_JWT_SECRET_BASE64 must be configured outside local/test");
@@ -112,26 +116,34 @@ public class AuthTokenService {
                 member = token.getMember();
             }
         }
-        if (member == null) member = authenticate(rawAccess).orElse(null);
-        if (member != null) member.revokeLogins();
+        if (member == null) member = authenticate(rawAccess).map(AuthenticatedAccess::member).orElse(null);
+        if (member != null) {
+            var revoked = new MemberAuthenticationRevoked(member.getId(), member.getAuthVersion());
+            member.revokeLogins();
+            events.publishEvent(revoked);
+        }
         clearCookies(response);
     }
 
-    public Optional<Member> authenticate(String rawAccess) {
+    Optional<AuthenticatedAccess> authenticate(String rawAccess) {
         if (rawAccess == null) return Optional.empty();
         try {
             Jwt jwt = decoder.decode(rawAccess);
             if (!"access".equals(jwt.getClaimAsString("typ"))) return Optional.empty();
-            if (jwt.getSubject() == null) return Optional.empty();
+            if (jwt.getSubject() == null || jwt.getExpiresAt() == null) return Optional.empty();
             Long memberId = Long.valueOf(jwt.getSubject());
             Object versionClaim = jwt.getClaims().get("ver");
             if (!(versionClaim instanceof Number version)) return Optional.empty();
             return members.findById(memberId)
                     .filter(member -> "ACTIVE".equals(member.getStatus())
-                            && member.getAuthVersion() == version.longValue());
+                            && member.getAuthVersion() == version.longValue())
+                    .map(member -> new AuthenticatedAccess(member, jwt.getExpiresAt()));
         } catch (JwtException | IllegalArgumentException error) {
             return Optional.empty();
         }
+    }
+
+    record AuthenticatedAccess(Member member, Instant expiresAt) {
     }
 
     public void clearCookies(HttpServletResponse response) {
