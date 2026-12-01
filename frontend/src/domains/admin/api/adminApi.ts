@@ -11,7 +11,7 @@ export async function getAdminSummary(signal?: AbortSignal): Promise<AdminSummar
 }
 
 export async function getAdminPlaces(filters: AdminPlaceFilters, signal?: AbortSignal): Promise<AdminPlacePage> {
-  const params = { status: filters.status ?? undefined, page: filters.page, query: filters.query || undefined };
+  const params = { status: filters.status ?? undefined, page: filters.page, size: 10, query: filters.query || undefined };
   return (await apiClient.get<AdminPlacePage>('/api/v1/admin/places', { params, signal })).data;
 }
 

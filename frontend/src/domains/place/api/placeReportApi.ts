@@ -21,7 +21,7 @@ export async function submitPlaceReport(placeId: number, reason: string) {
 }
 
 export async function getMyPlaceReports(page: number, signal: AbortSignal) {
-  return (await apiClient.get<PlaceReportPage>(reportsUrl, { params: { page }, signal })).data;
+  return (await apiClient.get<PlaceReportPage>(reportsUrl, { params: { page, size: 10 }, signal })).data;
 }
 
 export async function getMyPlaceReport(reportId: number, signal: AbortSignal) {

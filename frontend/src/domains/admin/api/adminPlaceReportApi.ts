@@ -17,7 +17,7 @@ export type ReportResolution =
 const path = '/api/v1/admin/place-reports';
 
 export async function getAdminPlaceReports(page: number, status: PlaceReport['status'] | '', signal: AbortSignal) {
-  return (await apiClient.get<PlaceReportPage>(path, { params: { page, status: status || undefined }, signal })).data;
+  return (await apiClient.get<PlaceReportPage>(path, { params: { page, size: 10, status: status || undefined }, signal })).data;
 }
 
 export async function getAdminPlaceReport(id: number, signal: AbortSignal) {
