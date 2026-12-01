@@ -52,6 +52,42 @@ resource "aws_ssm_document" "check_deploy_connection" {
   })
 }
 
+resource "aws_ssm_document" "deploy_release" {
+  name            = "${local.name_prefix}deploy-release"
+  document_type   = "Command"
+  document_format = "JSON"
+
+  content = jsonencode({
+    schemaVersion = "2.2"
+    description   = "Deploy the published OUTPICK images on the existing Compose project."
+    parameters = {
+      ReleaseVersion = {
+        type              = "String"
+        interpolationType = "ENV_VAR"
+        allowedPattern    = "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+      }
+      BackendDigest = {
+        type              = "String"
+        interpolationType = "ENV_VAR"
+        allowedPattern    = "^sha256:[0-9a-f]{64}$"
+      }
+      FrontendDigest = {
+        type              = "String"
+        interpolationType = "ENV_VAR"
+        allowedPattern    = "^sha256:[0-9a-f]{64}$"
+      }
+    }
+    mainSteps = [{
+      action = "aws:runShellScript"
+      name   = "deployRelease"
+      inputs = {
+        timeoutSeconds = "480"
+        runCommand     = [file("${path.module}/scripts/deploy-release.sh")]
+      }
+    }]
+  })
+}
+
 resource "aws_iam_role" "github_deploy" {
   name = "${local.name_prefix}github-deploy"
 
@@ -78,9 +114,13 @@ resource "aws_iam_role_policy" "github_deploy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "ssm:SendCommand"
-      Resource = [aws_instance.app.arn, aws_ssm_document.check_deploy_connection.arn]
+      Effect = "Allow"
+      Action = "ssm:SendCommand"
+      Resource = [
+        aws_instance.app.arn,
+        aws_ssm_document.check_deploy_connection.arn,
+        aws_ssm_document.deploy_release.arn,
+      ]
       }, {
       Effect   = "Allow"
       Action   = "ssm:GetCommandInvocation"
@@ -97,4 +137,9 @@ output "github_deploy_role_arn" {
 output "ssm_check_deploy_document_name" {
   description = "EC2에서 Docker Compose 버전을 확인할 SSM 명령 문서 이름"
   value       = aws_ssm_document.check_deploy_connection.name
+}
+
+output "ssm_deploy_document_name" {
+  description = "GitHub Actions가 기존 EC2에 이미지를 배포할 때 실행할 SSM 명령 문서 이름"
+  value       = aws_ssm_document.deploy_release.name
 }
