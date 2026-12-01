@@ -1,0 +1,53 @@
+name: Check EC2 deploy connection
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check-connection:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    permissions:
+      id-token: write
+    env:
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      SSM_CHECK_DOCUMENT_NAME: ${{ vars.SSM_CHECK_DOCUMENT_NAME }}
+
+    steps:
+      - name: Check deployment variables
+        shell: bash
+        run: |
+          : "${AWS_DEPLOY_ROLE_ARN:?Set AWS_DEPLOY_ROLE_ARN in the production environment}"
+          : "${EC2_INSTANCE_ID:?Set EC2_INSTANCE_ID in the production environment}"
+          : "${SSM_CHECK_DOCUMENT_NAME:?Set SSM_CHECK_DOCUMENT_NAME in the production environment}"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: GitHubActions-EC2Check-${{ github.run_id }}
+
+      - name: Check Docker Compose on EC2
+        shell: bash
+        run: |
+          command_id=$(aws ssm send-command \
+            --document-name "$SSM_CHECK_DOCUMENT_NAME" \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --query 'Command.CommandId' --output text)
+
+          # 대기가 실패해도 SSM이 반환한 명령 상태와 출력을 Actions 로그에 남깁니다.
+          wait_result=0
+          aws ssm wait command-executed \
+            --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" || wait_result=$?
+
+          aws ssm get-command-invocation \
+            --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" \
+            --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' \
+            --output json
+          exit "$wait_result"

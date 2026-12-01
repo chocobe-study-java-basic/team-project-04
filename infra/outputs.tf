@@ -14,8 +14,8 @@ output "vpc_id" {
 }
 
 output "ami_id" {
-  description = "이번 실행에서 선택한 Ubuntu 24.04 LTS 이미지 ID"
-  value       = data.aws_ami.ubuntu.id
+  description = "EC2가 사용하는 Ubuntu 24.04 LTS 이미지 ID"
+  value       = aws_instance.app.ami
 }
 
 output "key_pair_name" {

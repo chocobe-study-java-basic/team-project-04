@@ -189,9 +189,15 @@ resource "aws_network_interface" "ec2" {
 }
 
 resource "aws_instance" "app" {
-  ami           = data.aws_ami.ubuntu.id
-  instance_type = var.instance_type
-  key_name      = data.aws_key_pair.ssh.key_name
+  ami                  = data.aws_ami.ubuntu.id
+  instance_type        = var.instance_type
+  key_name             = data.aws_key_pair.ssh.key_name
+  iam_instance_profile = aws_iam_instance_profile.app_ssm.name
+
+  lifecycle {
+    # 최신 이미지 조회 결과가 바뀌어도 운영 데이터가 있는 기존 EC2는 교체하지 않습니다.
+    ignore_changes = [ami]
+  }
 
   user_data                   = file("${path.module}/scripts/install-docker.sh")
   user_data_replace_on_change = true
