@@ -122,6 +122,7 @@ class NotificationStreamApiTests {
         when(store.findLatestNotificationId(42)).thenReturn(123L);
 
         var stream = open(access);
+        assertThat(stream.getResponse().getHeader("X-Accel-Buffering")).isEqualTo("no");
         assertThat(stream.getResponse().getContentAsString()).contains("event:ready\n", "id:123\n");
         assertThat(stream.getRequest().getSession(false)).isNull();
     }

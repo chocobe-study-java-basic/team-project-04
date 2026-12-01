@@ -38,6 +38,7 @@ public class NotificationController {
                                                                 HttpServletRequest request) {
         var principal = (MemberPrincipal) authentication.getPrincipal();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Accel-Buffering", "no")
                 .body(notificationStreamService.open(principal, lastNotificationId(request)));
     }
 
