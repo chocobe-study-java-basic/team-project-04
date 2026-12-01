@@ -1,0 +1,23 @@
+/* Lucian UX/UI Prompt #403 #404 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/ */
+.outpick-auth { --ux-page:#F5F6F8; --ux-surface:#fff; --ux-surface-2:#F3F0FF; --ux-surface-3:#e9e7f0; --ux-ink:#17172B; --ux-ink-2:#637188; --ux-ink-3:#8e8a97; --ux-line-2:#dddbe6; --ux-accent:#5942FF; --ux-accent-soft:#5942ff1f; --ux-mint:#119c72; --ux-danger:#d93a55; --ux-ease:cubic-bezier(.2,.8,.2,1); --ux-spring:cubic-bezier(.34,1.45,.64,1); background:var(--ux-page); color:var(--ux-ink); color-scheme:light; }
+.outpick-auth h2 { color:var(--ux-ink); font-size:30px; letter-spacing:-.04em; }
+.outpick-auth h2 + p { color:var(--ux-ink-2); }
+.outpick-auth .account-panel { padding:24px; border:1px solid var(--ux-line-2); border-radius:20px; background:var(--ux-surface); box-shadow:none; gap:16px; }
+.outpick-auth .u025-box { height:52px; border:0; border-radius:12px; background:var(--ux-surface); box-shadow:inset 0 0 0 1px var(--ux-line-2); }
+.outpick-auth .u025-line { display:none; }
+.outpick-auth .u025-in { inset:0; width:100%; height:52px; padding:21px 48px 6px 15px; border:0; border-radius:12px; color:var(--ux-ink); background:transparent; font-size:14px; }
+.outpick-auth .u025-lab { left:15px; top:17px; padding:0; background:transparent; font-size:14px; color:var(--ux-ink-3); transform:none; transform-origin:left top; transition:transform .4s var(--ux-spring),color .2s; }
+.outpick-auth .is-up .u025-lab { transform:translateY(-10px) scale(.76); color:var(--ux-ink-2); }
+.outpick-auth .is-focus .u025-box { box-shadow:inset 0 0 0 1.5px var(--ux-accent),0 0 0 4px var(--ux-accent-soft); }
+.outpick-auth .is-focus .u025-lab { color:var(--ux-accent); }
+.outpick-auth .u025-box button { display:grid; place-items:center; width:34px; height:34px; color:var(--ux-ink-2); }
+.outpick-auth .account-button { align-self:center; width:100%; min-height:48px; border-radius:14px; background:var(--ux-accent); color:white; box-shadow:none; transition:width .55s var(--ux-spring),border-radius .45s var(--ux-ease),background .35s,transform .4s var(--ux-spring); }
+.outpick-auth .account-button.is-success { width:48px; border-radius:24px; background:var(--ux-mint); }
+.outpick-auth .account-guest-button { min-height:44px; border:0; background:var(--ux-surface-2); color:var(--ux-accent); }
+.outpick-auth .auth-strength i { height:5px; flex:1; border-radius:3px; background:var(--ux-surface-3); transition:background .3s; }
+.outpick-auth .auth-strength i.is-on { background:var(--ux-accent); }
+.outpick-auth .has-error .u025-box { box-shadow:inset 0 -2px var(--ux-danger),inset 0 0 0 1px var(--ux-line-2); }
+.outpick-auth a { color:var(--ux-accent); }
+.outpick-auth header a:last-child { color:var(--ux-ink-2); }
+@media (prefers-color-scheme:dark) { .outpick-auth { color-scheme:dark; --ux-page:#07080d; --ux-surface:#13141c; --ux-surface-2:#1a1b25; --ux-surface-3:#252632; --ux-ink:#f4f0e8; --ux-ink-2:#bab7c5; --ux-ink-3:#aaa5b7; --ux-line-2:#ffffff2b; --ux-accent:#b7a4ff; --ux-accent-soft:#b7a4ff26; --ux-mint:#187a60; --ux-danger:#ff7d8c; } .outpick-auth .account-button { color:#17172B; } }
+@media(prefers-reduced-motion:reduce) { .outpick-auth *, .outpick-auth *::before, .outpick-auth *::after { animation:none!important; transition:none!important; } }
