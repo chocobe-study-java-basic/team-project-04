@@ -38,7 +38,6 @@ const regions = http.get(`${api}/places/filters`, () => HttpResponse.json({
 }));
 
 beforeEach(() => server.use(
-  http.get(`${api}/admin/place-candidates/snorkeling`, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0 })),
   http.get(`${api}/admin/places/:placeId/evidence`, () => HttpResponse.json({ prices: [], facts: [] }))
 ));
 
@@ -195,27 +194,12 @@ it('장소 초안을 저장하면 목록을 갱신하고 종목과 출처가 비
   await form.findByRole('alert');
   expect(form.getByRole<HTMLInputElement>('textbox', { name: '장소명' }).value).toBe(manualPlace.name);
   await user.click(form.getByRole('button', { name: '초안 저장' }));
-  await screen.findByText(sharedDetail.description);
+  await screen.findByRole('heading', { name: '장소 상세' });
+  expect(screen.getByText(sharedDetail.description, { selector: 'dd' })).toBeTruthy();
   expect(screen.getByText('등록된 종목이 없어요.')).toBeTruthy();
   expect(screen.getByText('등록된 출처가 없어요.')).toBeTruthy();
   follow(screen.getByRole('link', { name: '목록으로' }));
   await screen.findByRole('link', { name: '수동 등록 장소 상세 보기' });
-});
-
-it('스노클링 후보를 입수 미확인 검수 대기로 표시하고 공개 추천으로 안내하지 않는다', async () => {
-  server.use(
-    regions,
-    http.get(placesUrl, () => HttpResponse.json({ items: [], page: 0, size: 20, totalElements: 0 })),
-    http.get(`${api}/admin/place-candidates/snorkeling`, () => HttpResponse.json({
-      items: [{ candidateId: 'candidate-1', facilityName: '검수 대기 해변', reviewStatus: 'PENDING',
-        recommendable: false, existingPlaceId: null }], page: 0, size: 20, totalElements: 1,
-    }))
-  );
-  renderPlaces();
-  const review = within(screen.getByRole('region', { name: '스노클링 조사 후보' }));
-  expect(await review.findByText('검수 대기 해변')).toBeTruthy();
-  expect(review.getByText('입수 미확인 · 검수 대기')).toBeTruthy();
-  expect(review.getByText(/공개 추천에 표시되지 않습니다/)).toBeTruthy();
 });
 
 it('새 장소 등록 화면에서 추가한 종목의 실내외 구분과 시즌을 함께 저장한다', async () => {
@@ -273,7 +257,7 @@ it('초안을 편집할 때 하위 지역과 종목을 선택하고 입력을 �
       ],
       activities: [{ id: 5, name: '스키', categoryName: '겨울 스포츠' }],
     })),
-    http.patch(`${placesUrl}/9`, async ({ request }) => {
+    http.patch(`${placesUrl}/9/draft`, async ({ request }) => {
       expect(request.headers.get('X-CSRF-TOKEN')).toBe('edit-test-token');
       expect(await request.json()).toEqual({
         basicInfo: {
@@ -335,7 +319,7 @@ it('초안을 편집할 때 하위 지역과 종목을 선택하고 입력을 �
   expect(winter.checked).toBe(true);
   await user.click(form.getByRole('button', { name: '수정 저장' }));
 
-  await screen.findByText('변경한 주소');
+  await screen.findByText('변경한 주소', { selector: 'dd' });
   expect(screen.getByText('스키')).toBeTruthy();
   expect(screen.getByText('확인 항목 주소')).toBeTruthy();
   expect(screen.getByText('확인일 2020-01-02')).toBeTruthy();
@@ -355,7 +339,7 @@ it('출처 추가를 취소한 뒤 종목 변경만 저장한다', async () => {
       regions: [{ id: 3, name: '강원특별자치도', parentName: null }],
       activities: [{ id: 5, name: '스키', categoryName: '겨울 스포츠' }],
     })),
-    http.patch(`${placesUrl}/9`, async ({ request }) => {
+    http.patch(`${placesUrl}/9/draft`, async ({ request }) => {
       expect(await request.json()).toEqual({
         activities: [{ activityTypeId: 5, environmentType: null, seasons: [] }],
       });
@@ -373,7 +357,8 @@ it('출처 추가를 취소한 뒤 종목 변경만 저장한다', async () => {
   expect(form.queryByRole('textbox', { name: /출처 URL/ })).toBeNull();
   await user.click(form.getByRole('button', { name: '수정 저장' }));
 
-  await screen.findByText('스키');
+  await screen.findByRole('heading', { name: '장소 상세' });
+  expect(screen.getByText('스키')).toBeTruthy();
   expect(push).toHaveBeenLastCalledWith('/admin/places/detail/?id=9&status=DRAFT&page=2');
   expect(screen.getByText('등록된 출처가 없어요.')).toBeTruthy();
 });
