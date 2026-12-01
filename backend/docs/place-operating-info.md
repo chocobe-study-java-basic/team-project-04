@@ -2,9 +2,9 @@
 
 ## 현재 범위
 
-한 장소의 이용시간·휴무일·문의전화를 TourAPI `detailIntro2`에서 수동 수집해 저장하고 상세에 표시한다. 새로운 상세의 `operatingInfo`는 **수집된 참고 안내**이며, 기존 `operationStatus`(운영 여부), 장소 검수일 및 `notices`(검수된 공지)를 대체하지 않는다. 다른 장소는 운영 안내를 임의로 생성하지 않고 null로 반환한다.
+한 장소의 이용시간·휴무일·문의전화·개장 기간·이용요금을 TourAPI `detailIntro2`에서 수동 수집해 저장하고 상세에 참고 안내로 표시한다. 개장 기간(`openperiod`)과 이용요금(`usefeeleports`)은 제공처의 안내 문구다. 장소의 `operationStatus`(운영 여부)는 별도로 관리하며 TourAPI에서 갱신하지 않는다.
 
-이번 단계는 최초 저장·표시까지다. 재수집한 값의 변경 비교, 변경 후보 이력, 운영자 반영·보류 화면, 스케줄러, 실시간 알림은 구현하지 않는다. 이미 저장된 운영 안내는 재실행해도 SKIPPED로 유지하며 검수·대조 정보를 덮어쓰지 않는다.
+최초 수집 명령을 다시 실행하면 이미 저장된 운영 안내는 SKIPPED로 처리한다. 기존 운영 안내는 아래 변경 후보 확인 명령으로 비교한다.
 
 ## 로컬 실행
 
@@ -25,15 +25,55 @@ set +a
 
 공식 안내와의 대조 기록은 `backend/scripts/review-flystation-operating-info.sql`을 로컬 DB에 별도로 실행한다. 2026-11-16에 확인한 값에 대한 기록이며 서버 시작이나 수집 명령이 자동 적용하지 않는다.
 
-플라이스테이션의 외부 콘텐츠 ID `2623831`만 호출한다. 외부 HTTP는 DB 트랜잭션·잠금 밖에서 실행한다. 기존 전송 계층의 공식 호스트 제한·리다이렉트 금지·타임아웃·응답 크기 제한·키가 포함된 예외 제거 정책을 재사용한다. 제공기관 성공 코드와 항목의 콘텐츠 ID·유형(28)을 확인하고 HTML을 일반 텍스트로 변환한다. 빈 항목은 null이며 세 항목이 모두 비었거나 길이 제한을 넘는 응답은 저장하지 않는다. 서버 시작과 CI에서는 외부 API를 호출하지 않는다.
+플라이스테이션의 외부 콘텐츠 ID `2623831`만 호출한다. 외부 HTTP는 DB 트랜잭션·잠금 밖에서 실행한다. 기존 전송 계층의 공식 호스트 제한·리다이렉트 금지·타임아웃·응답 크기 제한·키가 포함된 예외 제거 정책을 재사용한다. 제공기관 성공 코드와 항목의 콘텐츠 ID·유형(28)을 확인하고 HTML을 일반 텍스트로 변환한다. 빈 항목은 null이며 모든 항목이 비었거나 길이 제한을 넘는 응답은 저장하지 않는다. 서버 시작과 CI에서는 외부 API를 호출하지 않는다.
 
 V10은 `place_operating_info`를 추가한다. 장소 PK/FK와 TourAPI 수집 이력 FK로 최초 수집 장소에 연결하고, 수집 값과 수집일을 저장한다. HTTP 실패는 기존 데이터를 변경하지 않고, DB 저장 실패는 해당 트랜잭션을 롤백한다. 초기 수집은 UNVERIFIED이며 `verified_at`은 null이다. 기존 장소·사진 마이그레이션과 후기·관리자 API는 수정하지 않는다. 팀 ERD에 이 추가 테이블을 반영해야 한다.
+
+## 운영 안내 변경 후보 확인
+
+공개 상세에서 조회되는 장소 중 TourAPI 콘텐츠 ID와 출처가 운영 안내에 연결된 대표 장소를 대상으로, 기존 DB 값과 최신 `detailIntro2` 응답의 이용시간·휴무일·문의전화·개장 기간·이용요금을 비교한다. 장소 ID 순으로 기본 20곳을 확인하며 한 번에 1~500곳을 지정할 수 있다. 비교 명령은 별도 JSON 파일을 만든다.
+
+Windows PowerShell에서 프로젝트 루트의 `.env`와 실행 중인 로컬 DB를 사용한다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ./backend/scripts/import-tourapi.ps1 -Task comparePlaceOperatingInfo -ReportPath "$env:TEMP/outpick-operating-review.json" -Limit 20
+```
+
+macOS 또는 Linux에서는 기존 DB 환경 변수와 TourAPI 키를 설정한 다음 실행한다.
+
+```bash
+TOUR_OPERATING_REPORT_PATH=/tmp/outpick-operating-review.json TOUR_OPERATING_REPORT_LIMIT=20 \
+  ./backend/gradlew -p backend comparePlaceOperatingInfo --no-daemon
+```
+
+보고서에는 확인 대상 수, 실제 요청 수, 변경 후보와 오류 내역이 들어간다. 검수자는 `candidates`에서 장소와 변경 항목의 이전 값·새 값·출처를 확인한다. 공백과 줄바꿈만 다른 값은 같은 값으로 처리한다. 기존 값이 있는데 새 응답에서 항목이 빠지면 `MISSING_FIELDS`, 제공자가 정상 응답했지만 운영 항목이 비어 있으면 `NO_DATA`로 남긴다. 둘 다 삭제 후보로 올리지 않는다.
+
+HTTP 429가 발생하면 후속 요청을 멈추고 그때까지의 결과를 저장한다. 다음 범위를 확인할 때는 새 출력 파일 이름을 사용하고 `lastCompletedPlaceId`를 PowerShell의 `-AfterPlaceId` 또는 환경 변수 `TOUR_OPERATING_REPORT_AFTER_ID`에 넣는다. 요청 실패는 보고서를 기록한 뒤 종료 코드 1을 반환하므로, 일반 실패 항목도 `issues`에서 확인한다.
+
+검수 후보를 DB에 보관하려면 백엔드 시작으로 Flyway V39까지 적용한 뒤, 위 명령에 PowerShell `-SaveCandidates` 또는 macOS/Linux 환경 변수 `TOUR_OPERATING_REPORT_SAVE_CANDIDATES=true`를 추가한다. JSON은 먼저 기록하고 장소·항목별 후보를 `place_operating_change_candidate`에 저장한다.
+
+같은 장소·항목·이전 값·새 값 조합의 대기 후보나 반려 이력이 있으면 후보 저장을 건너뛴다. 저장 직전에 공개 상태와 현재 값을 다시 확인해 비교 후 바뀐 후보는 건너뛴다. 실행 결과의 `saved`, `duplicate`, `stale`은 각각 저장·중복 또는 동일 반려 이력·기준 변경으로 제외된 항목 수다.
+
+운영자 검수 화면은 `GET /api/v1/admin/place-operating-changes?page=0&size=20`으로 공개 장소의 미처리 후보를 장소 단위로 조회한다. `items`에는 장소 ID·이름과 해당 장소의 전체 미처리 `candidates`를 담는다. 후보마다 후보 ID, 변경 필드, 이전 값·새 값, 각각의 출처 URL, 탐지 시각을 반환한다. `size`와 `totalElements`의 단위는 장소 수다. 장소는 가장 최근인 후보의 탐지 시각순, 후보는 탐지 시각과 후보 ID의 내림차순으로 정렬한다. 운영자 인증 쿠키이 필요하다.
+
+운영자 메뉴의 **운영 정보 검수**에서 이전 값·새 값과 출처를 보고 처리한다. `PATCH /api/v1/admin/place-operating-changes/{candidateId}/resolution`에 운영자 인증 쿠키과 CSRF 헤더를 보내고, 본문에 `decision`(`APPROVED` 또는 `REJECTED`)과 `reason`(최대 500자, 반려 시 필수)을 넣는다. 성공 응답은 `204 No Content`다.
+
+승인은 공개 장소의 현재 값이 후보의 이전 값과 일치할 때 해당 항목만 갱신한다. 반려는 공개 값을 유지한다. 둘 다 결정·처리자·처리 시각·의견을 기록하며, 동일 후보를 다시 처리하려 하면 `409 Conflict`를 반환한다. 공개 값이 바뀐 후보도 승인 시 `409 Conflict`를 반환하며 사유를 남겨 반려할 수 있다.
+
+## 운영 정보 정기 비교
+
+배포 백엔드 한 대에 `TOUR_API_KEY`와 `OUTPICK_TOUR_OPERATING_ENABLED=true`를 설정하고 재시작하면 검수 후보가 자동 등록된다. 기본 실행 시간은 매일 오전 10시 30분(한국 시간)이다. `OUTPICK_TOUR_OPERATING_CRON`으로 변경할 수 있으며, 초를 포함한 6칸 형식을 사용한다.
+
+한 번에 최대 500곳을 비교한다. 키의 호출 한도에 맞춰 `OUTPICK_TOUR_OPERATING_MAX_PLACES`를 1~500으로 설정할 수 있다. 마지막 처리 위치는 Flyway V40에서 만드는 테이블에 저장한다. 한도를 넘어 남은 장소가 있으면 서버 재시작 후에도 다음 실행에서 이어서 비교한다. 동일 대기 후보와 동일 반려 이력은 중복 등록되지 않는다.
+
+TourAPI가 HTTP 429를 반환하면 완료된 비교 결과까지만 저장하고 다음 실행에서 제한된 장소부터 재시도한다. 실행 건수와 오류 유형은 백엔드 로그에서 확인한다. 자동 실행은 검수 후보만 등록하며, 공개 반영은 운영자의 승인으로 처리한다.
 
 ## 상세 API와 화면
 
 `GET /api/v1/places/{placeId}`에 다음 필드를 가진 nullable `operatingInfo`가 추가됐다.
 
 - `operatingHours`, `restDays`, `contactPhone`: 수집한 참고 값. 제공되지 않은 개별 항목은 null이다.
+- `openingPeriod`, `feeInfo`: 수집한 개장 기간·이용요금. 미제공 개장 기간은 null이며, 화면에서 `—`로 표시한다. 요금은 기존 장소 상세 표시 기준을 따른다.
 - `sourceUrl`: 키가 포함되지 않은 공공데이터 서비스 안내 페이지.
 - `collectedAt`: 최초 수집 결과가 저장된 서울 시간. 최신성이 확인된 시각이 아니다.
 - `verificationStatus`: UNVERIFIED(미검수), NEEDS_REVIEW(확인 필요), VERIFIED(검수된 안내).

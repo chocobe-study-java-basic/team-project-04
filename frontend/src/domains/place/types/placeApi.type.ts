@@ -21,6 +21,7 @@ export type PlaceOperatingInfoData = {
   restDays: string | null;
   feeInfo: string | null;
   contactPhone: string | null;
+  openingPeriod?: string | null;
   sourceUrl: string | null;
   collectedAt: string;
   verificationStatus: 'UNVERIFIED' | 'NEEDS_REVIEW' | 'VERIFIED';
