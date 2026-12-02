@@ -16,6 +16,7 @@ import { safeHttpUrl } from '@/domains/place/lib/placeLinks';
 import { ApiError } from '@/shared/lib/http/apiError';
 import { getListReturnUrl, scrollToPlaceNotice } from '@/domains/place/lib/placeNavigation';
 import PlaceReviews from '@/domains/review/components/PlaceReviews/PlaceReviews';
+import PlaceReportForm from '../PlaceReportForm';
 import FavoritePlaceButton from '../FavoritePlaceButton';
 import { placeFactsClassName } from '../OperatingInfoPanel/OperatingInfoPanel';
 import FisheryProtectionPanel from '../FisheryProtectionPanel/FisheryProtectionPanel';
@@ -146,6 +147,7 @@ export default function PlaceDetail() {
                 <p className="mt-[22px] text-[11px]/[1.8] text-[#8793a7]">{place.name?.startsWith('[데모]') ? '방문 전 공식 안내를 확인하세요. [데모] 장소의 좌표와 주소는 실제 시설 위치가 아닙니다.' : '방문 전 운영시간과 이용 조건을 공식 안내에서 확인하세요.'}</p>
                 <a href="tel:119" className="mt-4 block rounded-lg bg-red-50 p-3 text-center text-sm font-semibold text-red-600">긴급 신고 119</a>
                 <Link href={returnUrl} scroll={false} className={actionClassName}>다른 장소 살펴보기</Link>
+                <PlaceReportForm placeId={place.id} />
               </aside>
             </div>
             <PlaceReviews placeId={place.id} />

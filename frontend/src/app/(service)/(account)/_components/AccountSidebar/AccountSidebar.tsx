@@ -9,6 +9,12 @@ import NotificationUnreadIndicator from '@/domains/notification/components/Notif
 
 const regularMemberItems = [...commonNavigationItems, ...memberNavigationItems];
 
+function currentLocation(href: string, pathname: string) {
+  if (pathname === href.replace(/\/$/, '')) return 'page';
+  if (href === '/admin/places/' && pathname.startsWith(href)) return 'location';
+  return undefined;
+}
+
 function NavigationLinks({ items, pathname, memberId }: {
   items: typeof commonNavigationItems;
   pathname: string;
@@ -22,11 +28,11 @@ function NavigationLinks({ items, pathname, memberId }: {
         <li key={href}>
           <Link
             href={href}
-            aria-current={pathname === href.replace(/\/$/, '') ? 'page' : undefined}
+            aria-current={currentLocation(href, pathname)}
             aria-describedby={href === '/mypage/notifications/' ? unreadDescriptionId : undefined}
             className="flex min-h-11 items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-semibold whitespace-nowrap text-[#51627a]
                 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5147ff]
-                aria-[current=page]:bg-[#eaf5ff] aria-[current=page]:text-[#4338e8] md:px-3"
+                [&[aria-current]]:bg-[#eaf5ff] [&[aria-current]]:text-[#4338e8] md:px-3"
           >
             <Icon size={18} className="shrink-0" aria-hidden="true" />
             {label}

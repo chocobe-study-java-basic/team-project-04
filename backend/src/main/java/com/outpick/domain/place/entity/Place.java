@@ -120,6 +120,17 @@ public class Place {
         this.address = address;
     }
 
+    /** 운영자가 편집한 초안의 기본 정보를 반영합니다. 게시 상태는 별도 작업에서 변경합니다. */
+    public void reviseDraftInfo(Region region, String name, String nameAlias, String introduce, String address,
+                                BigDecimal latitude, BigDecimal longitude, String homepage) {
+        updateBasicInfo(name, introduce, address);
+        this.region = Objects.requireNonNull(region, "region");
+        this.nameAlias = nameAlias;
+        this.latitude = latitude;
+        this.longitude = longitude;
+        this.homepage = homepage;
+    }
+
     public void changePublishStatus(PlacePublishStatus publishStatus) {
         this.publishStatus = Objects.requireNonNull(publishStatus, "publishStatus");
     }

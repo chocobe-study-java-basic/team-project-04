@@ -51,6 +51,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -89,6 +91,8 @@ class AdminPlaceApiTests {
     @Test
     @DisplayName("스노클링 입수 미확인 후보는 운영자에게만 검수 대기로 표시한다")
     void snorkelingCandidatesAreAdminOnly() throws Exception {
+        long existingCandidateCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM place_import_candidate WHERE category_name='스노클링'", Long.class);
         jdbc.update("""
                 INSERT INTO place_import_candidate(candidate_id, category_name, facility_name,
                     review_status, recommendable, raw_evidence)
@@ -97,12 +101,27 @@ class AdminPlaceApiTests {
         mvc.perform(get("/api/v1/admin/place-candidates/snorkeling"))
                 .andExpect(status().isUnauthorized());
         var admin = login("admin@example.com", "12341234");
-        mvc.perform(get("/api/v1/admin/place-candidates/snorkeling").cookie(admin.cookies()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.items[0].facilityName").value("검수 대기 해변"))
-                .andExpect(jsonPath("$.items[0].reviewStatus").value("PENDING"))
-                .andExpect(jsonPath("$.items[0].recommendable").value(false));
+        boolean candidateFound = false;
+        for (int page = 0; page * 50 < existingCandidateCount + 1; page++) {
+            var response = mvc.perform(get("/api/v1/admin/place-candidates/snorkeling").cookie(admin.cookies())
+                            .param("page", String.valueOf(page)).param("size", "50"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalElements").value(existingCandidateCount + 1))
+                    .andReturn().getResponse().getContentAsString();
+            List<String> candidateIds = JsonPath.read(response, "$.items[*].candidateId");
+            int itemIndex = candidateIds.indexOf("snorkeling-admin-test");
+            if (itemIndex >= 0) {
+                assertThat(JsonPath.<String>read(response, "$.items[" + itemIndex + "].facilityName"))
+                        .isEqualTo("검수 대기 해변");
+                assertThat(JsonPath.<String>read(response, "$.items[" + itemIndex + "].reviewStatus"))
+                        .isEqualTo("PENDING");
+                assertThat(JsonPath.<Boolean>read(response, "$.items[" + itemIndex + "].recommendable"))
+                        .isFalse();
+                candidateFound = true;
+                break;
+            }
+        }
+        assertThat(candidateFound).isTrue();
     }
 
     @Test
@@ -225,6 +244,59 @@ class AdminPlaceApiTests {
     }
 
     @Test
+    @DisplayName("운영자는 새 장소 초안에 종목과 실내외 구분, 시즌을 함께 저장할 수 있다")
+    void adminCreatesDraftWithActivities() throws Exception {
+        var region = regions.save(Region.builder().name("종목 등록 지역").build());
+        var type = activityType("스키");
+        var admin = login("admin@example.com", "12341234");
+
+        var created = mvc.perform(post("/api/v1/admin/places").cookie(admin.cookies())
+                        .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"regionId":%d,"name":"종목 등록 장소","address":"테스트 주소",
+                                 "latitude":37.5,"longitude":127.1,
+                                 "activities":[{"activityTypeId":%d,"environmentType":"OUTDOOR","seasons":["WINTER"]}]}
+                                """.formatted(region.getId(), type.getId())))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("DRAFT")).andReturn();
+        Number placeId = JsonPath.parse(created.getResponse().getContentAsString()).read("$.id");
+
+        entityManager.flush();
+        entityManager.clear();
+        mvc.perform(get("/api/v1/admin/places/{id}", placeId).cookie(admin.cookies()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activities[0].activityTypeId").value(type.getId()))
+                .andExpect(jsonPath("$.activities[0].environmentType").value("OUTDOOR"))
+                .andExpect(jsonPath("$.activities[0].seasons").value(contains("WINTER")));
+    }
+
+    @Test
+    @DisplayName("등록 요청의 종목이 존재하지 않으면 새 장소도 저장하지 않는다")
+    void rollsBackDraftCreationWhenActivityTypeDoesNotExist() throws Exception {
+        var region = regions.save(Region.builder().name("등록 실패 테스트 지역").build());
+        var admin = login("admin@example.com", "12341234");
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+
+        try {
+            mvc.perform(post("/api/v1/admin/places").cookie(admin.cookies())
+                            .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"regionId":%d,"name":"등록 실패 장소","address":"테스트 주소",
+                                     "latitude":37.5,"longitude":127.1,
+                                     "activities":[{"activityTypeId":%d,"seasons":[]}]}
+                                    """.formatted(region.getId(), Long.MAX_VALUE)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("PLACE_INVALID_ACTIVITY_TYPE"));
+            mvc.perform(get("/api/v1/admin/places").cookie(admin.cookies())
+                            .param("query", "등록 실패 장소").param("page", "0"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        } finally {
+            jdbc.update("delete from place where region_id = ?", region.getId());
+            jdbc.update("delete from region where region_id = ?", region.getId());
+        }
+    }
+
+    @Test
     @DisplayName("운영자는 검수 전 장소를 ID 내림차순으로 조회하고 페이지를 이동할 수 있다")
     void adminPagesAndFiltersDraftPlaces() throws Exception {
         var region = regions.save(Region.builder().name("목록 테스트 지역").build());
@@ -241,7 +313,8 @@ class AdminPlaceApiTests {
                 .andExpect(jsonPath("$.size").value(20)).andExpect(jsonPath("$.totalElements").value(2))
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(second.getId()))
-                .andExpect(jsonPath("$.items[0].status").value("DRAFT"));
+                .andExpect(jsonPath("$.items[0].status").value("DRAFT"))
+                .andExpect(jsonPath("$.items[0].regionName").value("목록 테스트 지역"));
         mvc.perform(get("/api/v1/admin/places").param("status", "DRAFT").param("page", "1").param("size", "1")
                         .cookie(admin.cookies()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.page").value(1))
@@ -312,20 +385,85 @@ class AdminPlaceApiTests {
     }
 
     @Test
-    @DisplayName("비로그인 사용자의 운영자 조회와 일반 회원의 운영자 조회·등록을 거절한다")
+    @DisplayName("운영자 수정 선택 목록에는 하위 지역과 세부 종목의 이름이 포함된다")
+    void adminReadsPlaceEditOptions() throws Exception {
+        var parent = regions.save(Region.builder().name("강원").build());
+        var district = regions.save(Region.builder().parent(parent).name("평창").build());
+        var type = activityType("스키");
+        var admin = login("admin@example.com", "12341234");
+
+        mvc.perform(get("/api/v1/admin/places/edit-options").cookie(admin.cookies()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.regions[?(@.id == %d)].name".formatted(district.getId())).value(contains("평창")))
+                .andExpect(jsonPath("$.regions[?(@.id == %d)].parentName".formatted(district.getId())).value(contains("강원")))
+                .andExpect(jsonPath("$.activities[?(@.id == %d)].name".formatted(type.getId())).value(contains("스키")))
+                .andExpect(jsonPath("$.activities[?(@.id == %d)].categoryName".formatted(type.getId())).value(contains("스키 분류")));
+    }
+
+    @Test
+    @DisplayName("운영자는 공개 조건을 충족한 장소를 공개하고 숨겼다가 다시 공개할 수 있다")
+    void adminChangesPlaceVisibility() throws Exception {
+        var region = regions.save(Region.builder().name("공개 전환 테스트 지역").build());
+        var name = "공개 전환 테스트 장소";
+        var place = places.save(Place.builder().region(region).name(name).build());
+        var publicPath = "/api/v1/places/" + place.getId();
+        var admin = login("admin@example.com", "12341234");
+
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.PUBLISHED, admin)).andExpect(status().isBadRequest());
+        mvc.perform(get(publicPath)).andExpect(status().isNotFound());
+        sourceFor(place);
+        var category = ActivityCategory.builder().name("스키").build();
+        entityManager.persist(category);
+        var type = ActivityType.builder().category(category).name("스키").build();
+        entityManager.persist(type);
+        entityManager.persist(new PlaceActivity(place, type, "OUTDOOR"));
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.PUBLISHED, admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PUBLISHED"));
+        mvc.perform(get(publicPath)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/places").param("query", name))
+                .andExpect(jsonPath("$.items[0].id").value(place.getId()));
+
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.HIDDEN, admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("HIDDEN"));
+        mvc.perform(get(publicPath)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/places").param("query", name))
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.PUBLISHED, admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PUBLISHED"));
+        entityManager.flush();
+        entityManager.clear();
+        mvc.perform(get(publicPath)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/places").param("query", name))
+                .andExpect(jsonPath("$.items[0].id").value(place.getId()));
+    }
+
+    private MockHttpServletRequestBuilder placeVisibilityRequest(long placeId, PlacePublishStatus status, AuthTestClient admin) {
+        return patch("/api/v1/admin/places/{id}/visibility", placeId).cookie(admin.cookies())
+                .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"" + status.name() + "\"}");
+    }
+
+    @Test
+    @DisplayName("비로그인 사용자의 운영자 조회와 일반 회원의 운영자 조회·등록·공개 상태 변경을 거절한다")
     void memberCannotUseAdminPlaces() throws Exception {
         var place = publishedPlace("운영자 조회 권한 테스트 장소");
         var guest = mvc.perform(get("/api/v1/admin/dashboard"));
         guest.andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/admin/places").param("status", "DRAFT")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/admin/places/{id}", place.getId())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/places/edit-options")).andExpect(status().isUnauthorized());
         AuthTestClient.create(mvc).signup("place-user@example.com", "password123", "회원");
         var member = login("place-user@example.com", "password123");
+        mvc.perform(placeVisibilityRequest(place.getId(), PlacePublishStatus.HIDDEN, member))
+                .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/dashboard").cookie(member.cookies()))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/places").param("status", "DRAFT").cookie(member.cookies()))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/places/{id}", place.getId()).cookie(member.cookies()))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/places/edit-options").cookie(member.cookies()))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/admin/places").cookie(member.cookies())
                         .header(member.header(), member.token()).contentType(MediaType.APPLICATION_JSON)
@@ -334,6 +472,221 @@ class AdminPlaceApiTests {
                                  "latitude":37.5,"longitude":127.1}
                                 """))
                 .andExpect(status().isForbidden());
+        mvc.perform(updatePlaceRequest(place.getId(), member, """
+                {"activities":[]}
+                """)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("운영자는 초안의 기본 정보와 종목·출처를 저장하고 공개 상태 변경 없이 다시 조회한다")
+    void adminUpdatesDraftDetails() throws Exception {
+        var region = regions.save(Region.builder().name("수정 전 지역").build());
+        var nextRegion = regions.save(Region.builder().name("수정 후 지역").build());
+        var place = places.save(Place.builder().region(region).name("수정 전 장소").build());
+        var type = activityType("스키");
+        var nextType = activityType("클라이밍");
+        var activity = new PlaceActivity(place, type, "OUTDOOR");
+        entityManager.persist(activity);
+        entityManager.persist(new PlaceActivitySeason(activity, "WINTER"));
+        var removed = new PlaceActivity(place, activityType("카약"), "OUTDOOR");
+        entityManager.persist(removed);
+        entityManager.persist(new PlaceActivitySeason(removed, "SUMMER"));
+        var original = sources.save(SourceRecord.builder().place(place)
+                .type("TOUR_API").url("https://example.com/import").build());
+        var admin = login("admin@example.com", "12341234");
+
+        mvc.perform(updatePlaceRequest(place.getId(), admin, """
+                {"basicInfo":{"regionId":%d,"name":"수정 후 장소","nameAlias":"수정 별칭",
+                   "address":"수정 주소","description":"수정 소개","latitude":37.51,"longitude":127.21,
+                   "homepage":"https://example.com/home"},
+                 "activities":[{"activityTypeId":%d,"environmentType":"MIXED","seasons":["SPRING"]},
+                               {"activityTypeId":%d,"environmentType":"INDOOR","seasons":[]}],
+                 "source":{"url":"https://example.com/evidence","verifiedFields":["address","activities"],
+                           "verifiedOn":"2020-01-02"}}
+                """.formatted(nextRegion.getId(), type.getId(), nextType.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.sources[0].verifiedAt").value("2020-01-02T00:00:00"));
+        entityManager.flush();
+        entityManager.clear();
+
+        mvc.perform(get("/api/v1/admin/places/{id}", place.getId()).cookie(admin.cookies()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("수정 후 장소"))
+                .andExpect(jsonPath("$.nameAlias").value("수정 별칭"))
+                .andExpect(jsonPath("$.regionId").value(nextRegion.getId()))
+                .andExpect(jsonPath("$.address").value("수정 주소"))
+                .andExpect(jsonPath("$.description").value("수정 소개"))
+                .andExpect(jsonPath("$.latitude").value(37.51))
+                .andExpect(jsonPath("$.longitude").value(127.21))
+                .andExpect(jsonPath("$.homepage").value("https://example.com/home"))
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.activities.length()").value(2))
+                .andExpect(jsonPath("$.activities[0].placeActivityId").value(activity.getId()))
+                .andExpect(jsonPath("$.activities[0].environmentType").value("MIXED"))
+                .andExpect(jsonPath("$.activities[0].seasons[0]").value("SPRING"))
+                .andExpect(jsonPath("$.activities[1].activityTypeId").value(nextType.getId()))
+                .andExpect(jsonPath("$.sources.length()").value(2))
+                .andExpect(jsonPath("$.sources[0].verifiedFields").value("activities,address"))
+                .andExpect(jsonPath("$.sources[1].sourceRecordId").value(original.getId()))
+                .andExpect(jsonPath("$.sources[1].verifiedAt").doesNotExist());
+        assertThat(jdbc.queryForObject("""
+                select s.verifier_id = u.user_id
+                from source_record s join `user` u on u.email = 'admin@example.com'
+                where s.place_id = ? and s.url = 'https://example.com/evidence'
+                """, Boolean.class, place.getId())).isTrue();
+        mvc.perform(get("/api/v1/places").param("query", "수정 후 장소"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get("/api/v1/places/{id}", place.getId())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("출처만 저장해도 장소 정보와 종목이 유지되고 같은 확인 기록의 재시도는 중복 저장하지 않는다")
+    void keepsOmittedSectionsAndReusesVerificationSource() throws Exception {
+        var region = regions.save(Region.builder().name("출처 테스트 지역").build());
+        var place = places.save(Place.builder().region(region).name("기존 장소명").build());
+        var type = activityType("스키");
+        entityManager.persist(new PlaceActivity(place, type, null));
+        var admin = login("admin@example.com", "12341234");
+        var body = """
+                {"source":{"url":"https://example.com/Address","verifiedFields":["address"],"verifiedOn":"%s"}}
+                """;
+
+        mvc.perform(updatePlaceRequest(place.getId(), admin, body.formatted("2020-01-02")))
+                .andExpect(status().isOk());
+        mvc.perform(updatePlaceRequest(place.getId(), admin, body.formatted("2020-01-02")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sources.length()").value(1));
+        mvc.perform(updatePlaceRequest(place.getId(), admin, body.formatted("2020-02-02")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sources.length()").value(2))
+                .andExpect(jsonPath("$.name").value("기존 장소명"))
+                .andExpect(jsonPath("$.activities[0].activityTypeId").value(type.getId()));
+        mvc.perform(updatePlaceRequest(place.getId(), admin, """
+                {"activities":[]}
+                """)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activities").isEmpty())
+                .andExpect(jsonPath("$.sources.length()").value(2));
+    }
+
+    @Test
+    @DisplayName("운영자는 초안 검수 출처의 값을 정정하고 삭제할 수 있으며 공지와 수집 출처는 보호한다")
+    void managesOnlyUnlinkedDraftVerificationSources() throws Exception {
+        var region = regions.save(Region.builder().name("출처 정정 지역").build());
+        var place = places.save(Place.builder().region(region).name("출처 정정 장소").build());
+        var other = places.save(Place.builder().region(region).name("다른 장소").build());
+        var published = places.save(Place.builder().region(region).name("공개 장소")
+                .publishStatus(PlacePublishStatus.PUBLISHED).build());
+        var editable = sourceFor(place);
+        var linked = sourceFor(place);
+        var imported = sources.saveAndFlush(SourceRecord.builder().place(place).type("TOUR_API")
+                .url("https://example.com/imported").build());
+        var publishedSource = sourceFor(published);
+        saveNotice(place, linked, "참조 중인 공지", PlacePublishStatus.DRAFT);
+        var admin = login("admin@example.com", "12341234");
+        var path = "/api/v1/admin/places/{placeId}/sources/{sourceId}";
+        var corrected = """
+                {"url":"https://example.com/corrected","verifiedFields":["homepage"],"verifiedOn":"2026-11-25"}
+                """;
+
+        mvc.perform(patch(path, place.getId(), editable.getId()).cookie(admin.cookies())
+                        .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON).content(corrected))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sources[0].sourceRecordId").value(editable.getId()))
+                .andExpect(jsonPath("$.sources[0].url").value("https://example.com/corrected"))
+                .andExpect(jsonPath("$.sources[0].verifiedFields").value("homepage"))
+                .andExpect(jsonPath("$.sources[0].verifiedAt").value("2026-11-25T00:00:00"))
+                .andExpect(jsonPath("$.sources[0].management").value("EDITABLE"))
+                .andExpect(jsonPath("$.sources[1].management").value("NOTICE_LINKED"))
+                .andExpect(jsonPath("$.sources[2].management").value("NOT_PLACE_VERIFICATION"));
+        mvc.perform(patch(path, place.getId(), linked.getId()).cookie(admin.cookies())
+                        .header(admin.header(), admin.token()).contentType(MediaType.APPLICATION_JSON).content(corrected))
+                .andExpect(status().isConflict());
+        for (var protectedSource : List.of(linked, imported)) {
+            mvc.perform(delete(path, place.getId(), protectedSource.getId()).cookie(admin.cookies())
+                            .header(admin.header(), admin.token()))
+                    .andExpect(status().isConflict());
+        }
+        mvc.perform(delete(path, other.getId(), editable.getId()).cookie(admin.cookies())
+                        .header(admin.header(), admin.token()))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete(path, published.getId(), publishedSource.getId()).cookie(admin.cookies())
+                        .header(admin.header(), admin.token()))
+                .andExpect(status().isConflict());
+        mvc.perform(delete(path, place.getId(), editable.getId()).cookie(admin.cookies())
+                        .header(admin.header(), admin.token()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sources.length()").value(2));
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(sources.findById(editable.getId())).isEmpty();
+        assertThat(sources.findById(linked.getId())).isPresent();
+        assertThat(sources.findById(imported.getId())).isPresent();
+    }
+
+    @Test
+    @DisplayName("초안 수정은 초안 이외의 상태와 잘못된 좌표, 중복 종목·시즌, 불완전한 출처를 거절한다")
+    void rejectsNonDraftPlacesAndInvalidUpdates() throws Exception {
+        var region = regions.save(Region.builder().name("검증 테스트 지역").build());
+        var draft = places.save(Place.builder().region(region).name("검증 초안").build());
+        var publicPlace = places.save(Place.builder().region(region).publishStatus(PlacePublishStatus.PUBLISHED).build());
+        var hiddenPlace = places.save(Place.builder().region(region).publishStatus(PlacePublishStatus.HIDDEN).build());
+        var type = activityType("서핑");
+        var admin = login("admin@example.com", "12341234");
+
+        for (var place : List.of(publicPlace, hiddenPlace)) {
+            mvc.perform(updatePlaceRequest(place.getId(), admin, """
+                    {"activities":[]}
+                    """)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PLACE_NOT_DRAFT"));
+        }
+        mvc.perform(updatePlaceRequest(Long.MAX_VALUE, admin, """
+                {"activities":[]}
+                """)).andExpect(status().isNotFound());
+        for (var invalid : List.of(
+                "{}",
+                """
+                {"basicInfo":{"regionId":%d,"latitude":91}}
+                """.formatted(region.getId()),
+                """
+                {"activities":[{"activityTypeId":%d,"seasons":[]},{"activityTypeId":%d,"seasons":[]}]}
+                """.formatted(type.getId(), type.getId()),
+                """
+                {"activities":[{"activityTypeId":%d,"seasons":["SUMMER","SUMMER"]}]}
+                """.formatted(type.getId()),
+                """
+                {"source":{"url":"https://example.com","verifiedFields":["address"]}}
+                """,
+                """
+                {"source":{"url":"ftp://example.com","verifiedFields":["address"],"verifiedOn":"2020-01-02"}}
+                """,
+                """
+                {"source":{"url":"https://example.com","verifiedFields":["notice"],"verifiedOn":"2020-01-02"}}
+                """)) {
+            mvc.perform(updatePlaceRequest(draft.getId(), admin, invalid)).andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    @DisplayName("수정 요청에 없는 종목 ID가 포함되면 기본 정보와 출처도 저장하지 않는다")
+    void rollsBackDraftUpdateWhenActivityTypeDoesNotExist() throws Exception {
+        var region = regions.save(Region.builder().name("저장 실패 테스트 지역").build());
+        var place = places.save(Place.builder().region(region).name("기존 장소").build());
+        var admin = login("admin@example.com", "12341234");
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+
+        try {
+            mvc.perform(updatePlaceRequest(place.getId(), admin, """
+                    {"basicInfo":{"regionId":%d,"name":"실패한 변경"},
+                     "activities":[{"activityTypeId":%d,"seasons":[]}],
+                     "source":{"url":"https://example.com","verifiedFields":["name"],"verifiedOn":"2020-01-02"}}
+                    """.formatted(region.getId(), Long.MAX_VALUE)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("PLACE_INVALID_ACTIVITY_TYPE"));
+            mvc.perform(get("/api/v1/admin/places/{id}", place.getId()).cookie(admin.cookies()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("기존 장소"))
+                    .andExpect(jsonPath("$.activities").isEmpty()).andExpect(jsonPath("$.sources").isEmpty());
+        } finally {
+            jdbc.update("delete from place where place_id = ?", place.getId());
+            jdbc.update("delete from region where region_id = ?", region.getId());
+        }
     }
 
     @Test
@@ -683,6 +1036,164 @@ class AdminPlaceApiTests {
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden());
         mvc.perform(visibilityRequest(path + "/" + draft.getId(), true, member)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("회원은 공개 장소에 오류를 제보하고 자신의 접수 목록과 상세만 조회할 수 있다")
+    void memberSubmitsAndReadsOnlyOwnPlaceReports() throws Exception {
+        var place = publishedPlace("제보 대상 장소");
+        var draft = places.saveAndFlush(Place.builder().region(place.getRegion()).name("미공개 장소").build());
+        var reporter = signupAndLoginForPlaceReport("reporter@example.com");
+        var other = signupAndLoginForPlaceReport("other-reporter@example.com");
+        String path = "/api/v1/places/" + place.getId() + "/reports";
+        String mine = "/api/v1/members/me/place-reports";
+
+        var guest = AuthTestClient.create(mvc);
+        mvc.perform(placeReportRequest(path, guest, "주소 오류")).andExpect(status().isUnauthorized());
+        mvc.perform(get(mine)).andExpect(status().isUnauthorized());
+        mvc.perform(placeReportRequest(path, reporter, " ")).andExpect(status().isBadRequest());
+        mvc.perform(placeReportRequest("/api/v1/places/" + draft.getId() + "/reports", reporter, "주소 오류"))
+                .andExpect(status().isNotFound());
+
+        var created = mvc.perform(placeReportRequest(path, reporter, "  주소 오류  "))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.reason").value("주소 오류")).andReturn();
+        Number reportId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        entityManager.flush();
+        entityManager.clear();
+
+        mvc.perform(get(mine).cookie(reporter.cookies()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(reportId));
+        mvc.perform(get(mine + "/{id}", reportId).cookie(reporter.cookies()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.placeId").value(place.getId()))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(get(mine).cookie(other.cookies()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get(mine + "/{id}", reportId).cookie(other.cookies())).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/places/{id}", place.getId()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("제보 대상 장소"));
+    }
+
+    @Test
+    @DisplayName("운영자는 제보를 반영하거나 반려하고 회원은 처리 결과와 사유를 확인한다")
+    void adminResolvesPlaceReports() throws Exception {
+        long existingPendingReports = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM correction_request WHERE process_status='PENDING'", Long.class);
+        var place = publishedPlace("변경 전 장소");
+        var user = signupAndLoginForPlaceReport("resolution-reporter@example.com");
+        var admin = login("admin@example.com", "12341234");
+        var path = "/api/v1/admin/place-reports";
+        var mine = "/api/v1/members/me/place-reports";
+        var submissionPath = "/api/v1/places/" + place.getId() + "/reports";
+        Number first = JsonPath.read(mvc.perform(placeReportRequest(submissionPath, user, "장소명 오류"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        Number second = JsonPath.read(mvc.perform(placeReportRequest(submissionPath, user, "주소 오류"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String approve = """
+                {"result":"APPROVED","reason":"공식 안내 확인","changes":{"name":"수정한 장소"}}
+                """;
+        String reject = """
+                {"result":"REJECTED","reason":"현재 주소가 맞습니다"}
+                """;
+
+        mvc.perform(get(path).cookie(user.cookies())).andExpect(status().isForbidden());
+        mvc.perform(get(path + "/" + first).cookie(user.cookies())).andExpect(status().isForbidden());
+        mvc.perform(resolvePlaceReport(first, user, approve)).andExpect(status().isForbidden());
+        mvc.perform(get(path).cookie(admin.cookies()).param("status", "PENDING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(existingPendingReports + 2));
+        mvc.perform(get(path + "/" + first).cookie(admin.cookies()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.report.reason").value("장소명 오류"));
+        mvc.perform(resolvePlaceReport(first, admin, """
+                {"result":"APPROVED","reason":"확인","changes":{"name":" "}}
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(resolvePlaceReport(first, admin, approve))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+        mvc.perform(resolvePlaceReport(first, admin, reject)).andExpect(status().isConflict());
+        mvc.perform(resolvePlaceReport(second, admin, reject))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"));
+
+        entityManager.flush();
+        entityManager.clear();
+        mvc.perform(get(path).cookie(admin.cookies()).param("status", "PENDING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(existingPendingReports));
+        mvc.perform(get(path + "/" + first).cookie(admin.cookies()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.processorId").isNumber());
+        mvc.perform(get(mine + "/" + first).cookie(user.cookies()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.resolutionReason").value("공식 안내 확인"));
+        mvc.perform(get(mine + "/" + second).cookie(user.cookies()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.resolutionReason").value("현재 주소가 맞습니다"));
+        mvc.perform(get("/api/v1/places/{id}", place.getId()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("수정한 장소"));
+    }
+
+    @Test
+    @DisplayName("장소 변경 저장이 실패하면 제보의 처리 상태와 사유를 함께 되돌린다")
+    void placeReportResolutionRollsBackWhenPlaceWriteFails() throws Exception {
+        var place = publishedPlace("반영 실패 검증 장소");
+        var user = signupAndLoginForPlaceReport("rollback-reporter@example.com");
+        var admin = login("admin@example.com", "12341234");
+        var request = placeReportRequest("/api/v1/places/" + place.getId() + "/reports", user, "장소명 오류");
+        Number reportId = JsonPath.read(mvc.perform(request).andExpect(status().isCreated()).andReturn()
+                .getResponse().getContentAsString(), "$.id");
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+
+        try {
+            jdbc.execute("""
+                    ALTER TABLE place ADD CONSTRAINT ck_test_place_report_rollback
+                    CHECK (name <> '강제로 저장 실패')
+                    """);
+            mvc.perform(resolvePlaceReport(reportId, admin, """
+                    {"result":"APPROVED","reason":"수정 시도","changes":{"name":"강제로 저장 실패"}}
+                    """)).andExpect(status().isInternalServerError());
+            mvc.perform(get("/api/v1/members/me/place-reports/{id}", reportId).cookie(user.cookies()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
+                    .andExpect(jsonPath("$.resolutionReason").isEmpty());
+            mvc.perform(get("/api/v1/places/{id}", place.getId()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("반영 실패 검증 장소"));
+        } finally {
+            jdbc.execute("ALTER TABLE place DROP CHECK ck_test_place_report_rollback");
+            jdbc.update("DELETE FROM place_activity WHERE place_id = ?", place.getId());
+            jdbc.update("DELETE FROM place WHERE place_id = ?", place.getId());
+            jdbc.update("DELETE FROM region WHERE region_id = ?", place.getRegion().getId());
+            jdbc.update("DELETE FROM refresh_token WHERE user_id = (SELECT user_id FROM `user` WHERE email = ?)",
+                    "rollback-reporter@example.com");
+            jdbc.update("DELETE FROM `user` WHERE email = ?", "rollback-reporter@example.com");
+        }
+    }
+
+    private MockHttpServletRequestBuilder resolvePlaceReport(Number id, AuthTestClient login, String body) {
+        return patch("/api/v1/admin/place-reports/{id}/resolution", id).cookie(login.cookies())
+                .header(login.header(), login.token()).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private AuthTestClient signupAndLoginForPlaceReport(String email) throws Exception {
+        AuthTestClient.create(mvc).signup(email, "password123", "제보 회원");
+        return login(email, "password123");
+    }
+
+    private MockHttpServletRequestBuilder placeReportRequest(String path, AuthTestClient login, String reason) {
+        return post(path).cookie(login.cookies()).header(login.header(), login.token())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"reason":"%s"}
+                        """.formatted(reason));
+    }
+
+    private ActivityType activityType(String name) {
+        var category = ActivityCategory.builder().name(name + " 분류").build();
+        entityManager.persist(category);
+        var type = ActivityType.builder().category(category).name(name).build();
+        entityManager.persist(type);
+        return type;
+    }
+
+    private MockHttpServletRequestBuilder updatePlaceRequest(long placeId, AuthTestClient login, String body) {
+        return patch("/api/v1/admin/places/{id}/draft", placeId).cookie(login.cookies())
+                .header(login.header(), login.token()).contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
 

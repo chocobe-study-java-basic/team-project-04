@@ -2,21 +2,26 @@ package com.outpick.domain.place.service;
 
 import com.outpick.domain.member.entity.MemberRole;
 import com.outpick.domain.member.service.MemberService;
+import com.outpick.domain.place.dto.AdminPlaceActivityRequest;
 import com.outpick.domain.place.dto.AdminPlaceDetailResponse;
 import com.outpick.domain.place.dto.AdminPlaceCandidateResponse;
+import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
 import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
+import com.outpick.domain.place.dto.AdminPlaceEditOptions;
 import com.outpick.domain.place.dto.AdminPlaceNoticePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceNoticeRequest;
 import com.outpick.domain.place.dto.AdminPlaceNoticeResponse;
 import com.outpick.domain.place.dto.AdminPlacePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceRequest;
 import com.outpick.domain.place.dto.AdminPlaceResponse;
+import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.entity.Place;
 import com.outpick.domain.place.entity.PlaceChangeEvent;
 import com.outpick.domain.place.entity.PlaceNotice;
 import com.outpick.domain.place.entity.PlacePublishStatus;
 import com.outpick.domain.place.entity.SourceRecord;
 import com.outpick.domain.place.exception.PlaceErrorCode;
+import com.outpick.domain.place.repository.PlaceActivityRepository;
 import com.outpick.domain.place.repository.PlaceChangeEventRepository;
 import com.outpick.domain.place.repository.PlaceDetailRepository;
 import com.outpick.domain.place.repository.PlaceNoticeRepository;
@@ -29,6 +34,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -53,6 +59,8 @@ public class AdminPlaceService {
     private final Clock placeClock;
     private final PlaceDetailRepository details;
     private final JdbcTemplate jdbc;
+    private final PlaceActivityRepository placeActivities;
+    private final PlaceFilterService filters;
 
     public Map<String, Long> summary(long memberId) {
         requireAdmin(memberId);
@@ -91,9 +99,15 @@ public class AdminPlaceService {
         requireAdmin(memberId);
         var place = places.findById(placeId)
                 .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
-        return AdminPlaceDetailResponse.from(place, details.findAdminActivityResponses(placeId), details.findSources(placeId));
+        return adminDetail(place);
     }
 
+    public AdminPlaceEditOptions editOptions(long memberId) {
+        requireAdmin(memberId);
+        return filters.getEditOptions();
+    }
+
+    /** 새 장소와 선택한 종목·시즌을 한 트랜잭션에서 저장합니다. */
     @Transactional
     public AdminPlaceResponse createDraft(long memberId, AdminPlaceRequest request) {
         requireAdmin(memberId);
@@ -103,11 +117,15 @@ public class AdminPlaceService {
                 .address(request.address().trim()).introduce(request.description() == null ? null : request.description().trim())
                 .latitude(request.latitude()).longitude(request.longitude())
                 .publishStatus(PlacePublishStatus.DRAFT).build();
-        return AdminPlaceResponse.from(places.save(place));
+        places.save(place);
+        if (request.activities() != null && !request.activities().isEmpty()) {
+            replaceDraftActivities(place, request.activities());
+        }
+        return AdminPlaceResponse.from(place);
     }
 
     @Transactional
-    public AdminPlaceResponse updatePlace(long memberId, long placeId, AdminPlaceUpdateRequest request) {
+    public AdminPlaceResponse updatePlace(long memberId, long placeId, AdminPlaceBasicUpdateRequest request) {
         requireAdmin(memberId);
         var place = places.findById(placeId).orElseThrow(() ->
                 new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
@@ -116,11 +134,10 @@ public class AdminPlaceService {
         return AdminPlaceResponse.from(place);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPlaceResponse changePlaceVisibility(long memberId, long placeId, PlacePublishStatus status) {
         requireAdmin(memberId);
-        var place = places.findById(placeId).orElseThrow(() ->
-                new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
+        var place = lockPlace(placeId);
         if (status == PlacePublishStatus.PUBLISHED) {
             boolean hasVerifiedSource = details.findSources(placeId).stream()
                     .anyMatch(source -> source.verifiedAt() != null);
@@ -130,6 +147,104 @@ public class AdminPlaceService {
         }
         place.changePublishStatus(status);
         return AdminPlaceResponse.from(place);
+    }
+
+    /**
+     * 장소 행을 잠근 뒤 초안 여부를 확인하고 기본 정보, 종목과 출처를 한 트랜잭션에서 저장합니다.
+     * 잠금 대기 중 먼저 저장된 출처도 확인할 수 있도록 커밋된 최신 데이터를 읽습니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AdminPlaceDetailResponse updateDraft(long memberId, long placeId, AdminPlaceUpdateRequest request) {
+        requireAdmin(memberId);
+        var place = lockDraft(placeId);
+        var basicInfo = request.basicInfo();
+        if (basicInfo != null) {
+            var region = regions.findById(basicInfo.regionId()).orElseThrow(() ->
+                    new ResponseStatusException(HttpStatus.BAD_REQUEST, "존재하지 않는 지역입니다."));
+            place.reviseDraftInfo(region, basicInfo.name(), basicInfo.nameAlias(), basicInfo.description(),
+                    basicInfo.address(), basicInfo.latitude(), basicInfo.longitude(), basicInfo.homepage());
+        }
+        if (request.activities() != null) {
+            replaceDraftActivities(place, request.activities());
+        }
+        if (request.source() != null) {
+            recordVerificationSource(place, memberId, request.source());
+        }
+        return adminDetail(place);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AdminPlaceDetailResponse updateDraftSource(long memberId, long placeId, long sourceId,
+                                                       AdminPlaceUpdateRequest.Source input) {
+        requireAdmin(memberId);
+        var place = lockDraft(placeId);
+        var source = editableDraftSource(placeId, sourceId);
+        source.reviseVerification(input.url(), input.verifiedFieldsValue(), input.verifiedOn().atStartOfDay(), memberId);
+        return adminDetail(place);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AdminPlaceDetailResponse deleteDraftSource(long memberId, long placeId, long sourceId) {
+        requireAdmin(memberId);
+        var place = lockDraft(placeId);
+        sources.delete(editableDraftSource(placeId, sourceId));
+        return adminDetail(place);
+    }
+
+    private Place lockPlace(long placeId) {
+        return places.findLockedById(placeId)
+                .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
+    }
+
+    private Place lockDraft(long placeId) {
+        var place = lockPlace(placeId);
+        if (place.getPublishStatus() != PlacePublishStatus.DRAFT) {
+            throw new BusinessException(PlaceErrorCode.PLACE_NOT_DRAFT.getErrorCode());
+        }
+        return place;
+    }
+
+    /** 장소 잠금을 얻은 뒤 출처가 같은 장소에 속하는지, 공지가 이미 참조하는지 확인합니다. */
+    private SourceRecord editableDraftSource(long placeId, long sourceId) {
+        var source = sources.findByIdAndPlaceId(sourceId, placeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "출처를 찾을 수 없습니다."));
+        if (notices.existsBySourceRecordId(sourceId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "공지에 연결된 출처는 변경할 수 없습니다.");
+        }
+        if (!SourceRecord.isPlaceVerification(source.getType(), source.getVerifiedFields(), source.getVerifiedAt())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "장소 검수에서 등록한 출처만 변경할 수 있습니다.");
+        }
+        return source;
+    }
+
+    private AdminPlaceDetailResponse adminDetail(Place place) {
+        long placeId = place.getId();
+        var placeSources = details.findSources(placeId);
+        return AdminPlaceDetailResponse.from(place, details.findAdminActivityResponses(placeId), placeSources,
+                placeSources.isEmpty() ? Set.of() : notices.findReferencedSourceIds(placeId));
+    }
+
+    private void replaceDraftActivities(Place place, List<AdminPlaceActivityRequest> selected) {
+        var types = placeActivities.findTypes(selected.stream().map(AdminPlaceActivityRequest::activityTypeId).toList());
+        if (types.size() != selected.size()) {
+            throw new BusinessException(PlaceErrorCode.PLACE_INVALID_ACTIVITY_TYPE.getErrorCode());
+        }
+        var selections = selected.stream().map(activity -> new PlaceActivityRepository.Selection(
+                types.get(activity.activityTypeId()), activity.environmentType(), activity.seasons())).toList();
+        placeActivities.replaceSelections(place, selections);
+    }
+
+    /** 같은 확인 요청을 재시도하면 이미 저장한 출처를 쓰고, 다른 날 확인한 기록은 별도로 남깁니다. */
+    private void recordVerificationSource(Place place, long memberId, AdminPlaceUpdateRequest.Source source) {
+        var verifiedAt = source.verifiedOn().atStartOfDay();
+        var fields = source.verifiedFieldsValue();
+        var existing = sources.findAllByPlaceIdAndVerifierIdAndVerifiedAt(place.getId(), memberId, verifiedAt);
+        if (existing.stream().anyMatch(record -> "OFFICIAL".equals(record.getType())
+                && source.url().equals(record.getUrl()) && fields.equals(record.getVerifiedFields()))) {
+            return;
+        }
+        sources.save(SourceRecord.builder().place(place).type("OFFICIAL").url(source.url())
+                .verifiedFields(fields).verifiedAt(verifiedAt).verifierId(memberId).build());
     }
 
     public AdminPlaceNoticePageResponse notices(long memberId, long placeId, int page, int size) {
@@ -152,9 +267,7 @@ public class AdminPlaceService {
         if (publish && publicationRequestId == null) {
             throw new BusinessException(PlaceErrorCode.PLACE_NOTICE_PUBLICATION_REQUEST_REQUIRED.getErrorCode());
         }
-        var search = publish ? places.findLockedById(placeId) : places.findById(placeId);
-        var place = search
-                .orElseThrow(() -> new BusinessException(PlaceErrorCode.PLACE_NOT_FOUND.getErrorCode()));
+        var place = lockPlace(placeId);
         var requestId = publish ? publicationRequestId.toString() : null;
         if (publish) {
             var existing = notices.findByPlaceIdAndPublicationRequestId(placeId, requestId);
@@ -174,10 +287,12 @@ public class AdminPlaceService {
         return AdminPlaceNoticeResponse.from(notice);
     }
 
-    @Transactional
+    /** 출처 정정과 공지의 출처 연결이 동시에 진행되지 않도록 먼저 장소를 잠급니다. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPlaceNoticeResponse updateNotice(long memberId, long placeId, long noticeId,
                                                 AdminPlaceNoticeRequest request, boolean publish) {
         requireAdmin(memberId);
+        lockPlace(placeId);
         var notice = findNoticeForWrite(placeId, noticeId);
         if (publish && notice.getPublishStatus() != PlacePublishStatus.DRAFT) {
             if (notice.getPublishStatus() == PlacePublishStatus.PUBLISHED) {
@@ -199,6 +314,7 @@ public class AdminPlaceService {
     @Transactional
     public AdminPlaceNoticeResponse changeNoticeVisibility(long memberId, long placeId, long noticeId, boolean visible) {
         requireAdmin(memberId);
+        lockPlace(placeId);
         var notice = findNoticeForWrite(placeId, noticeId);
         if (visible) {
             publishNotice(notice);

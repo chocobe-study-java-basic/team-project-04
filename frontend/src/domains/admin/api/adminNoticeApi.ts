@@ -11,7 +11,7 @@ export async function getAdminNotices({ placeId, page, signal }: {
   page: number;
   signal?: AbortSignal;
 }): Promise<AdminNoticePage> {
-  const { data } = await apiClient.get<AdminNoticePage>(noticesPath(placeId), { params: { page, size: 20 }, signal });
+  const { data } = await apiClient.get<AdminNoticePage>(noticesPath(placeId), { params: { page, size: 10 }, signal });
   return data;
 }
 

@@ -44,4 +44,8 @@ public class PlaceActivity {
         this.activityType = Objects.requireNonNull(activityType, "activityType");
         this.environmentType = environmentType;
     }
+
+    public void changeEnvironmentType(String environmentType) {
+        this.environmentType = environmentType;
+    }
 }

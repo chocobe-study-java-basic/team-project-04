@@ -8,7 +8,7 @@ export function noticePlaceSearchQuery(query: string, page: number) {
   return queryOptions({
     queryKey: ['admin', 'notice-place-search', query, page],
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ query, page: String(page), size: '8' });
+      const params = new URLSearchParams({ query, page: String(page), size: '10' });
       return getPlacePage(params, signal);
     },
   });

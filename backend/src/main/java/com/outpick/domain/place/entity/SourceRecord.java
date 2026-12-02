@@ -58,6 +58,19 @@ public class SourceRecord {
     @Column(name = "usage_terms_memo", columnDefinition = "TEXT")
     private String usageTermsMemo;
 
+    public static boolean isPlaceVerification(String type, String fields, LocalDateTime verifiedAt) {
+        return "OFFICIAL".equals(type) && fields != null && !fields.isBlank()
+                && !VERIFIED_FIELD_NOTICE.equals(fields) && verifiedAt != null;
+    }
+
+    /** 관리자가 확인 정보를 정정할 때 출처 ID와 장소 연결은 유지합니다. */
+    public void reviseVerification(String url, String fields, LocalDateTime verifiedAt, long verifierId) {
+        this.url = url;
+        this.verifiedFields = fields;
+        this.verifiedAt = verifiedAt;
+        this.verifierId = verifierId;
+    }
+
     @Builder
     public SourceRecord(
             Place place,

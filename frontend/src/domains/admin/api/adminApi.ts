@@ -1,6 +1,8 @@
 import { apiClient } from '@/shared/lib/http/apiClient';
 import { csrfHeader } from '@/domains/member/api/memberApi';
-import type { AdminPlace, AdminPlaceDetail, AdminPlacePage, PlaceDraftInput } from '../types/adminPlace.type';
+import type {
+  AdminPlace, AdminPlaceDetail, AdminPlaceEditOptions, AdminPlaceFilters, AdminPlacePage, PlaceDraftInput, PlaceDraftUpdateInput, PlaceVerificationInput,
+} from '../types/adminPlace.type';
 
 export type AdminSummary = { pendingReports: number; draftPlaces: number; publishedPlaces: number };
 
@@ -8,8 +10,8 @@ export async function getAdminSummary(signal?: AbortSignal): Promise<AdminSummar
   return (await apiClient.get<AdminSummary>('/api/v1/admin/dashboard', { signal })).data;
 }
 
-export async function getDraftPlaces(filters: { page: number; query: string; status?: 'DRAFT' | 'PUBLISHED' | 'HIDDEN' }, signal?: AbortSignal): Promise<AdminPlacePage> {
-  const params = { status: filters.status ?? 'DRAFT', page: filters.page, query: filters.query || undefined };
+export async function getAdminPlaces(filters: AdminPlaceFilters, signal?: AbortSignal): Promise<AdminPlacePage> {
+  const params = { status: filters.status ?? undefined, page: filters.page, size: 10, query: filters.query || undefined };
   return (await apiClient.get<AdminPlacePage>('/api/v1/admin/places', { params, signal })).data;
 }
 
@@ -63,4 +65,26 @@ export async function createAdminPrice(placeId: number, input: Record<string, un
 }
 export async function createAdminFact(placeId: number, input: Record<string, unknown>): Promise<void> {
   await apiClient.post(`/api/v1/admin/places/${placeId}/facts`, input, { headers: await csrfHeader() });
+}
+export async function getAdminPlaceEditOptions(signal?: AbortSignal): Promise<AdminPlaceEditOptions> {
+  return (await apiClient.get<AdminPlaceEditOptions>('/api/v1/admin/places/edit-options', { signal })).data;
+}
+
+export async function updatePlaceDraft(placeId: number, input: PlaceDraftUpdateInput): Promise<AdminPlaceDetail> {
+  return (await apiClient.patch<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/draft`, input,
+    { headers: await csrfHeader() })).data;
+}
+
+export async function changePlaceVisibility(placeId: number, visible: boolean): Promise<AdminPlace> {
+  return changeAdminPlaceStatus(placeId, visible ? 'PUBLISHED' : 'HIDDEN');
+}
+
+export async function updatePlaceVerificationSource(placeId: number, sourceId: number, input: PlaceVerificationInput) {
+  return (await apiClient.patch<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/sources/${sourceId}`, input,
+    { headers: await csrfHeader() })).data;
+}
+
+export async function deletePlaceVerificationSource(placeId: number, sourceId: number) {
+  return (await apiClient.delete<AdminPlaceDetail>(`/api/v1/admin/places/${placeId}/sources/${sourceId}`,
+    { headers: await csrfHeader() })).data;
 }

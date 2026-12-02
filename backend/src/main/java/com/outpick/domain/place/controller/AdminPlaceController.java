@@ -3,6 +3,7 @@ package com.outpick.domain.place.controller;
 import com.outpick.domain.member.security.MemberPrincipal;
 import com.outpick.domain.place.dto.AdminPlaceDetailResponse;
 import com.outpick.domain.place.dto.AdminPlaceCandidateResponse;
+import com.outpick.domain.place.dto.AdminPlaceBasicUpdateRequest;
 import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.dto.AdminEvidenceResponse;
 import com.outpick.domain.place.dto.AdminEvidenceReviewRequest;
@@ -10,6 +11,7 @@ import com.outpick.domain.place.dto.AdminPriceDraftRequest;
 import com.outpick.domain.place.dto.AdminFactDraftRequest;
 import com.outpick.domain.place.service.AdminEvidenceService;
 import com.outpick.domain.place.dto.AdminPlaceVisibilityRequest;
+import com.outpick.domain.place.dto.AdminPlaceEditOptions;
 import com.outpick.domain.place.dto.AdminPlaceNoticePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceNoticeRequest;
 import com.outpick.domain.place.dto.AdminPlaceNoticeResponse;
@@ -17,6 +19,7 @@ import com.outpick.domain.place.dto.AdminPlaceNoticeVisibilityRequest;
 import com.outpick.domain.place.dto.AdminPlacePageResponse;
 import com.outpick.domain.place.dto.AdminPlaceRequest;
 import com.outpick.domain.place.dto.AdminPlaceResponse;
+import com.outpick.domain.place.dto.AdminPlaceUpdateRequest;
 import com.outpick.domain.place.entity.PlacePublishStatus;
 import com.outpick.domain.place.service.AdminPlaceService;
 import jakarta.validation.Valid;
@@ -30,6 +33,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -81,15 +85,27 @@ public class AdminPlaceController {
         return service.place(memberId(authentication), placeId);
     }
 
+    @GetMapping("/places/edit-options")
+    public AdminPlaceEditOptions editOptions(Authentication authentication) {
+        return service.editOptions(memberId(authentication));
+    }
+
     @PostMapping("/places")
     @ResponseStatus(HttpStatus.CREATED)
     public AdminPlaceResponse create(@Valid @RequestBody AdminPlaceRequest request, Authentication authentication) {
         return service.createDraft(memberId(authentication), request);
     }
 
+    @PatchMapping("/places/{placeId}/draft")
+    public AdminPlaceDetailResponse updateDraft(
+            @PathVariable @Positive long placeId,
+            @Valid @RequestBody AdminPlaceUpdateRequest request, Authentication authentication) {
+        return service.updateDraft(memberId(authentication), placeId, request);
+    }
+
     @PatchMapping("/places/{placeId}")
     public AdminPlaceResponse updatePlace(@PathVariable @Positive long placeId,
-            @Valid @RequestBody AdminPlaceUpdateRequest request, Authentication authentication) {
+            @Valid @RequestBody AdminPlaceBasicUpdateRequest request, Authentication authentication) {
         return service.updatePlace(memberId(authentication), placeId, request);
     }
 
@@ -130,6 +146,20 @@ public class AdminPlaceController {
     public void reviewFact(@PathVariable @Positive long placeId, @PathVariable @Positive long factId,
             @Valid @RequestBody AdminEvidenceReviewRequest request, Authentication authentication) {
         evidence.reviewFact(memberId(authentication), placeId, factId, request.status());
+    }
+
+    @PatchMapping("/places/{placeId}/sources/{sourceId}")
+    public AdminPlaceDetailResponse updateDraftSource(
+            @PathVariable @Positive long placeId, @PathVariable @Positive long sourceId,
+            @Valid @RequestBody AdminPlaceUpdateRequest.Source request, Authentication authentication) {
+        return service.updateDraftSource(memberId(authentication), placeId, sourceId, request);
+    }
+
+    @DeleteMapping("/places/{placeId}/sources/{sourceId}")
+    public AdminPlaceDetailResponse deleteDraftSource(
+            @PathVariable @Positive long placeId, @PathVariable @Positive long sourceId,
+            Authentication authentication) {
+        return service.deleteDraftSource(memberId(authentication), placeId, sourceId);
     }
 
     @GetMapping("/places/{placeId}/notices")
